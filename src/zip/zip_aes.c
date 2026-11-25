@@ -131,7 +131,8 @@ GARC_Result garc_zip_aes_derive(const void * password, size_t password_len,
   uint8_t derived[ZIP_AES_MAX_KEY * 2u + GARC_ZIP_AES_VERIFIER_LEN];
   const size_t derived_len = key_len * 2u + GARC_ZIP_AES_VERIFIER_LEN;
   const GSEC_Result result = gsec_pbkdf2(GSEC_PBKDF2_SHA1, password,
-      password_len, salt, salt_len, ZIP_AES_ITERATIONS, derived, derived_len);
+      password_len, salt, salt_len, ZIP_AES_ITERATIONS, derived, derived_len,
+      NULL);
   if (result != GSEC_OK) {
     gsec_wipe(derived, sizeof(derived));
     return GARC_ERR_INTERNAL;
