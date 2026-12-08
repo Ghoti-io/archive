@@ -4,7 +4,7 @@ PROJECT := archive
 BUILD ?= release
 # The version of this library. MINOR_VERSION carries the minor and the patch as
 # one dotted string; the two are split out below for the places that need three
-# separate integers. See CONVENTIONS.md section 4.
+# separate integers.
 MAJOR_VERSION := 0
 MINOR_VERSION := 0.0
 VERSION_MINOR_ONLY := $(word 1,$(subst ., ,$(MINOR_VERSION)))
@@ -64,7 +64,7 @@ endif
 BASE_NAME := lib$(SUITE)-$(PROJECT)$(BRANCH).so
 # The symbol namespace token, from BRANCH, so that the token inside every
 # exported symbol is the same one that names the .pc file, the install directory
-# and the shared library. See CONVENTIONS.md section 4.
+# and the shared library, so two major versions can share one process.
 LIBVER_SYMBOL := $(shell echo "ghotiio_$(PROJECT)$(BRANCH)" | sed 's/[.-]/_/g')
 
 BASE_NAME_PREFIX := lib$(SUITE)-$(PROJECT)$(BRANCH)
@@ -169,10 +169,10 @@ endif
 # Installation prefix
 #
 # Defaults to the system location chosen above. Override it to install
-# somewhere else - the suite's bootstrap installs every library into a local
+# somewhere else - the suite's install.sh installs every library into a local
 # prefix so that each build resolves its dependencies through pkg-config,
 # exactly as a consumer would, rather than through a second code path that
-# only in-tree builds exercise. See CONVENTIONS.md section 1.
+# only in-tree builds exercise, and which would therefore silently rot.
 #
 #     make install PREFIX=/path/to/prefix
 # ---------------------------------------------------------------------------
@@ -251,7 +251,7 @@ CC := cc
 #
 # Building the debug tree needs one flag, because BRANCH becomes `-debug` and
 # CUTIL_PC is derived from it, so pkg-config is asked for a ghoti.io-cutil-debug
-# that only a whole-suite debug bootstrap installs. Override the name and a
+# that only the whole suite installed with BUILD=debug provides. Override the name and a
 # debug build runs against the ordinary release prefix:
 #
 #   make BUILD=debug CUTIL_PC=ghoti.io-cutil-$(MAJOR_VERSION) test
@@ -344,22 +344,21 @@ CUTIL_LIBS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --lib
 # resolution path to fall back to, so this is a hard error naming the fix.
 ifeq ($(strip $(CUTIL_CFLAGS)),)
 ifndef SKIP_DEP_CHECK
-$(error ghoti.io-cutil was not found by pkg-config. Run ./bootstrap.sh at the root of the workspace - two levels up, the directory holding libs/ - to build and install the suite into a local prefix, then pass the same PREFIX here - or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback: a second resolution path that only in-tree builds exercise is one that silently rots.)
+$(error ghoti.io-cutil was not found by pkg-config. Install it - the suite's install.sh (https://github.com/Ghoti-io/suite) builds and installs every library in dependency order - and pass the same PREFIX here, or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback: a second resolution path that only in-tree builds exercise is one that silently rots.)
 endif
 endif
 INCLUDE += $(CUTIL_CFLAGS)
 
 # ghoti.io-compress, for the codecs behind tar.gz, tar.zst and tar.lz4. A hard
-# dependency and not an optional one: the plan argued that out (notes/archive)
-# and the answer was that a library which reads tar and cannot read tar.gz is
-# not finished. Same shape as cutil's above, including the absence of a
-# sibling-checkout fallback.
+# dependency and not an optional one, because a library which reads tar and
+# cannot read tar.gz is not finished. Same shape as cutil's above, including
+# the absence of a sibling-checkout fallback.
 COMPRESS_PC ?= ghoti.io-compress$(BRANCH)
 COMPRESS_CFLAGS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --cflags $(COMPRESS_PC) 2>/dev/null)
 COMPRESS_LIBS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs $(COMPRESS_PC) 2>/dev/null)
 ifeq ($(strip $(COMPRESS_CFLAGS)),)
 ifndef SKIP_DEP_CHECK
-$(error ghoti.io-compress was not found by pkg-config. Run ./bootstrap.sh at the root of the workspace - two levels up, the directory holding libs/ - to build and install the suite into a local prefix, then pass the same PREFIX here - or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback, for the reason cutil's error above gives.)
+$(error ghoti.io-compress was not found by pkg-config. Install it - the suite's install.sh (https://github.com/Ghoti-io/suite) builds and installs every library in dependency order - and pass the same PREFIX here, or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback, for the reason cutil's error above gives.)
 endif
 endif
 INCLUDE += $(COMPRESS_CFLAGS)
@@ -372,7 +371,7 @@ SECURITY_CFLAGS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config 
 SECURITY_LIBS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs $(SECURITY_PC) 2>/dev/null)
 ifeq ($(strip $(SECURITY_CFLAGS)),)
 ifndef SKIP_DEP_CHECK
-$(error ghoti.io-security was not found by pkg-config. Run ./bootstrap.sh at the root of the workspace - two levels up, the directory holding libs/ - to build and install the suite into a local prefix, then pass the same PREFIX here - or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback, for the reason cutil's error above gives.)
+$(error ghoti.io-security was not found by pkg-config. Install it - the suite's install.sh (https://github.com/Ghoti-io/suite) builds and installs every library in dependency order - and pass the same PREFIX here, or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback, for the reason cutil's error above gives.)
 endif
 endif
 INCLUDE += $(SECURITY_CFLAGS)
@@ -483,10 +482,9 @@ LIBVER_GEN := $(GEN_DIR)/ghoti.io/$(PROJECT)/libver_gen.h
 # for everyone who has built before and fails for everyone who has not, and
 # under -j it is a race rather than a clean failure.
 #
-# CONVENTIONS.md section 6 states the rule and section 12 warns that copying
-# a Makefile copies its defects. This is that: the release rule had it and
-# the ASan, fuzz and test rules did not, so `make test` passed on any warm
-# tree while `make clean && make test-asan` failed on all of them.
+# Copying rules copies their defects, and this was one: the release rule had
+# it and the ASan, fuzz and test rules did not, so `make test` passed on any
+# warm tree while `make clean && make test-asan` failed on all of them.
 
 # libver_gen.h is regenerated on every build and rewritten only when its content
 # changes, so a variable given on the command line - make MAJOR_VERSION=2, or
@@ -504,7 +502,7 @@ $(LIBVER_GEN): force-libver
 	fi
 	@mkdir -p $(@D)
 	@printf '%s\n' \
-		'// Generated by the Makefile. Do not edit; see CONVENTIONS.md section 4.' \
+		'// Generated by the Makefile. Do not edit.' \
 		'#ifndef GHOTI_IO_GARC_LIBVER_GEN_H' \
 		'#define GHOTI_IO_GARC_LIBVER_GEN_H' \
 		'' \
@@ -751,9 +749,9 @@ check-aliasing: ## Fail if the strict-aliasing warning is not actually armed
 #
 # So ask the compiler instead of the flag list: compile a violation with the
 # real $(CFLAGS) and require the diagnostic. That reads the level the command
-# line resolves to, which no review of the spelling can do. The design is the
-# chron session's, and the measurements below are the chron, model and image
-# sessions' - reproduced here by this gate passing, not re-derived.
+# line resolves to, which no review of the spelling can do. The measurements
+# below were taken in sibling libraries (chron, model and image) and are
+# reproduced here by this gate passing, not re-derived.
 #
 # ---- Do not simplify the probe. Its shape is what makes it discriminating.
 #
@@ -854,7 +852,7 @@ ifeq ($(OS_NAME), Linux)
 		printf "\033[0;31m\n### Exported symbols missing the $(LIBVER_SYMBOL)_ namespace ###\033[0m\n" >&2; \
 		printf "%s\n" "$$leaked" >&2; \
 		printf "\nEach needs a '#define <name> GHOTIIO_ARCHIVE(<name>)' line in namespace.h.\n" >&2; \
-		printf "See CONVENTIONS.md section 4.\n" >&2; \
+		printf "Without it, two major versions loaded into one process bind each other's symbols.\n" >&2; \
 		exit 1; \
 	fi
 	@unexported=$$(find include -name '*.h' -exec awk '/^#if DOXYGEN/{d=1} d==0 && /^[a-z_][A-Za-z0-9_ ]*\**[[:space:]]*garc_[a-z0-9_]+[[:space:]]*\(/{print FILENAME": "$$0} /^#endif/{d=0}' {} + \
@@ -886,7 +884,6 @@ ifeq ($(OS_NAME), Linux)
 		printf "anything, so that the renames in namespace.h are already in effect. A\n" >&2; \
 		printf "header that skips it can name a type before that type has been renamed,\n" >&2; \
 		printf "producing two different types under one spelling.\n" >&2; \
-		printf "See CONVENTIONS.md section 4.\n" >&2; \
 		exit 1; \
 	fi
 	@badguards=$$(find include src -name '*.h' -exec awk 'FNR==1{d=0} !d && /^#ifndef/{print $$2; d=1}' {} + \
@@ -1058,7 +1055,7 @@ UBSAN_CHECKS := undefined,float-cast-overflow
 # assumptions are inert at -O0 and live at -O2, so a UB gate should run at the
 # level that ships. That is true about the *optimiser* and says nothing about
 # what the *sanitizer sees*, and the two weld into one sentence very easily.
-# The text session made that argument, measured it, and withdrew it; model
+# That argument was made for text, measured, and withdrawn; model
 # re-measured on its own ASAN_CFLAGS rather than copying the table, one defect
 # per program so that halting at the first finding cannot hide a later one:
 #
@@ -1616,10 +1613,10 @@ coverage: ## Build instrumented, run the tests, and report line coverage
 # clean. Nothing looks wrong. The contamination is latent in the objects: a
 # later plain `make` finds them newer than their sources, does not rebuild
 # them, and the first time it has any reason to RELINK it produces a .so with
-# three undefined gcov symbols. bootstrap.sh installs that, and every
-# downstream library fails to link.
+# three undefined gcov symbols. Install that, and every downstream library
+# fails to link.
 #
-# That happened in the workspace, to a sibling. It broke the shared prefix for
+# That happened to a sibling library. It broke the shared prefix for
 # every library and was found by a second project failing to link, not by
 # anything in the library that caused it - measured afterwards: instrumented
 # object 3 gcov refs, the .so beside it 0, the same .so after a relink 3.
