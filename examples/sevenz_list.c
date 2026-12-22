@@ -34,8 +34,8 @@
  * every CRC-32 and the reason the status of the *last* read is printed: the
  * checksum verdict arrives on the call that returns zero bytes.
  *
- * A member whose coder this library cannot decode (BCJ2, PPMd, encryption) is
- * still listed; its read is ::GARC_ERR_UNSUPPORTED.
+ * A member whose coder this library cannot decode is still listed; its read is
+ * ::GARC_ERR_UNSUPPORTED, or ::GARC_ERR_PASSWORD_REQUIRED when it is encrypted.
  *
  * Usage: sevenz_list <path.7z>
  */

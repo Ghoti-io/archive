@@ -966,7 +966,7 @@ TEST(MemberCodec, ABoundedDecoderStopsAtItsLength) {
   GARC_Member_Codec * codec = nullptr;
   ASSERT_EQ(GARC_OK,
       garc_member_codec_create(nullptr, inner, "deflate", first.size(), 400u,
-          nullptr, nullptr, &codec));
+          nullptr, nullptr, nullptr, &codec));
   std::string out;
   char buffer[64];
   size_t got = 0;
@@ -995,7 +995,7 @@ TEST(MemberCodec, TheOutputCapIsTheDeclaredSize) {
   GARC_Member_Codec * codec = nullptr;
   ASSERT_EQ(GARC_OK,
       garc_member_codec_create(nullptr, inner, "deflate", packed.size(), 16u,
-          nullptr, nullptr, &codec));
+          nullptr, nullptr, nullptr, &codec));
   std::string out;
   char buffer[256];
   size_t got = 0;
@@ -1020,7 +1020,7 @@ TEST(MemberCodec, AMethodCompressDoesNotHaveIsRefused) {
   GARC_Member_Codec * codec = nullptr;
   EXPECT_EQ(GARC_ERR_UNSUPPORTED,
       garc_member_codec_create(nullptr, inner, "nosuchmethod", bytes.size(),
-          16u, nullptr, nullptr, &codec));
+          16u, nullptr, nullptr, nullptr, &codec));
   EXPECT_EQ(nullptr, codec);
   garc_stream_destroy(inner);
 }
@@ -1031,13 +1031,13 @@ TEST(MemberCodec, TheArgumentsAreChecked) {
   ASSERT_EQ(GARC_OK, garc_stream_create_memory("x", 1u, &inner));
   EXPECT_EQ(GARC_ERR_INVALID,
       garc_member_codec_create(nullptr, nullptr, "deflate", 1u, 1u, nullptr,
-          nullptr, &codec));
+          nullptr, nullptr, &codec));
   EXPECT_EQ(GARC_ERR_INVALID,
       garc_member_codec_create(nullptr, inner, nullptr, 1u, 1u, nullptr,
-          nullptr, &codec));
+          nullptr, nullptr, &codec));
   EXPECT_EQ(GARC_ERR_INVALID,
       garc_member_codec_create(nullptr, inner, "deflate", 1u, 1u, nullptr,
-          nullptr, nullptr));
+          nullptr, nullptr, nullptr));
   // And the accessors on nothing, which is what a caller holding a failed
   // create would have.
   EXPECT_EQ(nullptr, garc_member_codec_stream(nullptr));
@@ -1057,7 +1057,7 @@ TEST(MemberCodec, NoCapMeansNoOptions) {
   GARC_Member_Codec * codec = nullptr;
   ASSERT_EQ(GARC_OK,
       garc_member_codec_create(nullptr, inner, "deflate", packed.size(), 0u,
-          nullptr, nullptr, &codec));
+          nullptr, nullptr, nullptr, &codec));
   std::string out;
   char buffer[256];
   size_t got = 0;

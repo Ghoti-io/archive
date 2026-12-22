@@ -66,6 +66,7 @@ bool documented(GARC_Result result) {
     case GARC_ERR_LIMIT_NAME_BYTES:
     case GARC_ERR_LIMIT_EXTRA_BYTES:
     case GARC_ERR_LIMIT_KEY_ROUNDS:
+    case GARC_ERR_LIMIT_PPMD_MEMORY:
     case GARC_ERR_LIMIT_CODEC_BYTES:
     case GARC_ERR_PASSWORD_REQUIRED:
     case GARC_ERR_PASSWORD_OR_CORRUPT:
@@ -224,6 +225,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   // second an input. This keeps each to a few milliseconds, and makes the cap
   // itself one of the things a mutation can hit.
   limits.max_key_rounds = (uint64_t)1u << 12;
+  // PPMd takes what an input declares, at once, up to 4 GiB.
+  limits.max_ppmd_memory = (uint64_t)1u << 24;
   if (tight_caps) {
     limits.max_members = 4;
     limits.max_member_bytes = 4096;

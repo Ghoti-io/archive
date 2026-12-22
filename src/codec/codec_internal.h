@@ -105,6 +105,13 @@ typedef struct {
   uint64_t uncompressed_size; ///< The member's declared size.
 } GARC_Member_Legacy;
 
+/** What a zip method-98 member's two-byte header says. Not a public type. */
+typedef struct {
+  uint64_t order;       ///< 2 to 16.
+  uint64_t memory_size; ///< The model's memory, in bytes: whole MiB to 256.
+  int cut_off;          ///< Restoration method 1 rather than 0.
+} GARC_Member_Ppmd;
+
 /**
  * Create a decoder over the next @p compressed_length bytes of @p inner.
  *
@@ -130,6 +137,7 @@ typedef struct {
  *   header would have carried. Not copied past this call: the options object
  *   keeps the values.
  * @param legacy Reduce or implode parameters, or NULL for every other method.
+ * @param ppmd PPMd parameters, or NULL when the method is not PPMd.
  * @param out_codec Receives the decoder on success.
  * @return ::GARC_OK, ::GARC_ERR_UNSUPPORTED for a method `compress` does not
  *   have, ::GARC_ERR_INVALID, or ::GARC_ERR_OOM.
@@ -137,7 +145,18 @@ typedef struct {
 GARC_Result garc_member_codec_create(const GARC_Allocator * allocator,
     GARC_Stream * inner, const char * method, uint64_t compressed_length,
     uint64_t max_output, const GARC_Member_Lzma * lzma,
-    const GARC_Member_Legacy * legacy, GARC_Member_Codec ** out_codec);
+    const GARC_Member_Legacy * legacy, const GARC_Member_Ppmd * ppmd,
+    GARC_Member_Codec ** out_codec);
+
+/**
+ * Set the `ppmd8.*` keys.
+ *
+ * @param options The decoder's options.
+ * @param ppmd The parameters.
+ * @return ::GARC_OK or ::GARC_ERR_OOM.
+ */
+GARC_Result garc_codec_ppmd_options(
+    gcomp_options_t * options, const GARC_Member_Ppmd * ppmd);
 
 /**
  * The stream the decoded bytes come out of.

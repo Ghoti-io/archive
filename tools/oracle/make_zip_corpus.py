@@ -239,20 +239,18 @@ SEVENZIP = [
         "a third writer's idea of a zip: an NTFS timestamp extra (0x000a) in "
         "the central directory and none in the local header, a version made by "
         "of 0x033f, and DOS attribute bits Info-ZIP leaves at zero"),
-    # Method 9 is Deflate64, 12 bzip2, 14 LZMA, 98 PPMd. Each is a method this
-    # library refuses, and the refusal has to *name the number* - which is only
-    # testable against an archive that really contains it. unzip 6.00 refuses
-    # LZMA itself, with "need PK compat. v6.3 (can do v4.6)", so the refusal is
-    # not this library being conservative.
+    # Method 9 is Deflate64, 12 bzip2, 14 LZMA, 98 PPMd: one archive of each, as
+    # the program that defines most of them writes it. unzip 6.00 refuses LZMA
+    # and PPMd, with "need PK compat. v6.3 (can do v4.6)".
     ("sevenzip-methods.zip", ["-mm=BZip2"], ["compressible.txt"],
-        "method 12, bzip2: a codec-gated refusal that must name the number"),
+        "method 12, bzip2"),
     ("sevenzip-lzma.zip", ["-mm=LZMA"], ["compressible.txt"],
         "method 14, LZMA - which Info-ZIP's own unzip 6.00 also refuses"),
     ("sevenzip-ppmd.zip", ["-mm=PPMd"], ["compressible.txt"],
-        "method 98, PPMd, which no codec in the suite implements"),
+        "method 98, PPMd variant I behind its two-byte header"),
     ("sevenzip-deflate64.zip", ["-mm=Deflate64"], ["compressible.txt"],
-        "method 9, enhanced deflate: the one refusal that is *nearly* a method "
-        "we have, which is why it is here rather than assumed"),
+        "method 9, enhanced deflate: *nearly* method 8, which is why it is "
+        "here rather than assumed"),
 ]
 
 
@@ -1255,7 +1253,7 @@ def verdicts(destination, out=None):
     **The only part of the zip corpus that records a decision rather than a
     reading**, and what turns garc_name_check() from a set of assertions about
     itself into a cross-check. A classifier whose expectations were written by the
-    same session that wrote the classifier measures nothing.
+    same hand that wrote the classifier measures nothing.
 
     Three columns, and the important thing about them is that **zip has no
     reference that states a policy.** PEP 706 gave `tarfile` a `data_filter`

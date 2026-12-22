@@ -689,7 +689,6 @@ TEST(ZipCorpus, EveryDeflatedMemberInTheCorpusReadsAndItsCrcVerifies) {
   // the only one that scales to the whole corpus.
   size_t deflated = 0;
   size_t stored = 0;
-  size_t unsupported = 0;
   size_t encrypted = 0;
   for (const auto & entry : manifest()) {
     Fixture fixture(entry.first);
@@ -720,10 +719,6 @@ TEST(ZipCorpus, EveryDeflatedMemberInTheCorpusReadsAndItsCrcVerifies) {
           && got) {
         total += got;
       }
-      if (result == GARC_ERR_UNSUPPORTED) {
-        ++unsupported;
-        continue;
-      }
       // GARC_OK here is both "the bytes were all there" and "the CRC the writer
       // declared is the CRC of what came out".
       EXPECT_EQ(result, GARC_OK) << where << ": " << garc_result_string(result);
@@ -745,7 +740,6 @@ TEST(ZipCorpus, EveryDeflatedMemberInTheCorpusReadsAndItsCrcVerifies) {
   // And the encrypted members are in it rather than skipped past, which is what
   // makes this test cover the cipher as well as the codec.
   EXPECT_GE(encrypted, 4u);
-  EXPECT_GE(unsupported, 1u) << "ppmd";
 }
 
 TEST(Zip, Deflate64MembersReadAndMatchTheirStoredBytes) {
@@ -780,32 +774,42 @@ TEST(Zip, Deflate64MembersReadAndMatchTheirStoredBytes) {
   EXPECT_EQ(got, stored);
 }
 
-TEST(Zip, EveryCodecGatedMethodRefusesWithItsNumber) {
-  // One fixture per method, each written by 7-Zip or Python, so the refusal is
-  // measured against an archive that really contains the method rather than
-  // against a hand-set field.
-  const struct {
-    const char * fixture;
-    uint16_t method;
-    const char * name;
-  } cases[] = {
-    {"sevenzip-ppmd.zip", GARC_ZIP_METHOD_PPMD, "ppmd"},
-  };
-  for (const auto & one : cases) {
-    Fixture fixture(one.fixture);
-    ASSERT_EQ(fixture.open_result(), GARC_OK) << one.fixture;
+TEST(Zip, AMethodWithNoCodecRefusesWithItsNumber) {
+  // 97 is WavPack, which the APPNOTE assigns and nothing here decodes; 10 is
+  // PKWARE's DCL implode. An archive that holds one is patched from one 7-Zip
+  // wrote, so everything but the number is real.
+  for (const uint16_t method : {uint16_t(97), uint16_t(10), uint16_t(1000)}) {
+    SCOPED_TRACE(method);
+    std::vector<uint8_t> bytes = read_fixture(data_path("sevenzip-ppmd.zip"));
+    size_t patched = 0;
+    for (size_t i = 0; i + 12u < bytes.size(); ++i) {
+      const bool local = std::memcmp(&bytes[i], "PK\x03\x04", 4) == 0;
+      if (local || std::memcmp(&bytes[i], "PK\x01\x02", 4) == 0) {
+        const size_t at = i + (local ? 8u : 10u);
+        ASSERT_EQ(bytes[at], GARC_ZIP_METHOD_PPMD);
+        bytes[at] = static_cast<uint8_t>(method);
+        bytes[at + 1u] = static_cast<uint8_t>(method >> 8);
+        ++patched;
+      }
+    }
+    ASSERT_EQ(patched, 2u);
+    GARC_Stream * stream = nullptr;
+    ASSERT_EQ(garc_stream_create_memory(bytes.data(), bytes.size(), &stream),
+        GARC_OK);
+    GARC_Archive * archive = nullptr;
+    ASSERT_EQ(garc_open(stream, nullptr, &archive), GARC_OK);
     const GARC_Member * member = nullptr;
-    ASSERT_EQ(garc_next(fixture.archive(), &member), GARC_OK) << one.fixture;
-    EXPECT_EQ(garc_zip_member_method(fixture.archive()), one.method)
-        << one.fixture;
-    EXPECT_STREQ(garc_zip_method_string(one.method), one.name);
+    ASSERT_EQ(garc_next(archive, &member), GARC_OK);
+    EXPECT_EQ(garc_zip_member_method(archive), method);
     char buffer[16];
     size_t got = 0;
-    EXPECT_EQ(garc_read_member(fixture.archive(), buffer, sizeof(buffer), &got),
-        GARC_ERR_UNSUPPORTED) << one.fixture;
-    // The metadata is still right, which is what makes the refusal a to-do list:
-    // an archive with one bzip2 member is still an archive to walk.
-    EXPECT_EQ(member->size, 1160u) << one.fixture;
+    EXPECT_EQ(garc_read_member(archive, buffer, sizeof(buffer), &got),
+        GARC_ERR_UNSUPPORTED);
+    // The metadata is still right, and the walk goes on to the end.
+    EXPECT_EQ(member->size, 1160u);
+    EXPECT_EQ(garc_next(archive, &member), GARC_END);
+    garc_close(archive);
+    garc_stream_destroy(stream);
   }
 }
 

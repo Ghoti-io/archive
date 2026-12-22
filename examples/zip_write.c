@@ -45,13 +45,13 @@
  *
  * **And nothing is compressed unless you ask.** The default method is stored,
  * which is also the zero of the option, so a caller who memset their options gets
- * what NULL would have given them. `--deflate`, `--deflate64`, `--bzip2`, `--zstd`, `--xz` or `--lzma`
+ * what NULL would have given them. `--deflate`, `--deflate64`, `--bzip2`, `--zstd`, `--xz`, `--ppmd` or `--lzma`
  * is the one assignment that changes it, and the report at the end prints both
  * totals so the difference is visible rather than asserted. Empty members and
  * symlinks stay stored whatever was asked for.
  *
  * Usage: zip_write <path.zip> [--stream]
- *            [--deflate | --deflate64 | --bzip2 | --zstd | --xz | --lzma]
+ *            [--deflate | --deflate64 | --bzip2 | --zstd | --xz | --ppmd | --lzma]
  */
 
 #include <inttypes.h>
@@ -64,7 +64,7 @@
 
 static const char USAGE[]
     = "usage: %s <path.zip> [--stream] "
-      "[--deflate | --deflate64 | --bzip2 | --zstd | --xz | --lzma]\n";
+      "[--deflate | --deflate64 | --bzip2 | --zstd | --xz | --ppmd | --lzma]\n";
 
 static GARC_Result file_write(void * ctx, const void * buffer, size_t size) {
   FILE * file = (FILE *)ctx;
@@ -101,7 +101,7 @@ static const Entry ENTRIES[] = {
  *
  * @param argc Argument count.
  * @param argv `argv[1]` is the archive to write; `--stream` forces the
- *   data-descriptor form; one of `--deflate`, `--deflate64`, `--bzip2`, `--zstd`, `--xz` or `--lzma`
+ *   data-descriptor form; one of `--deflate`, `--deflate64`, `--bzip2`, `--zstd`, `--xz`, `--ppmd` or `--lzma`
  *   selects the compression method.
  * @return 0 on success, 1 on any failure, 2 on a usage error.
  */
@@ -135,6 +135,10 @@ int main(int argc, char ** argv) {
       asked = GARC_ZIP_METHOD_XZ;
       is_method = 1;
     }
+    else if (strcmp(argv[i], "--ppmd") == 0) {
+      asked = GARC_ZIP_METHOD_PPMD;
+      is_method = 1;
+    }
     else if (strcmp(argv[i], "--lzma") == 0) {
       asked = GARC_ZIP_METHOD_LZMA;
       is_method = 1;
@@ -145,7 +149,7 @@ int main(int argc, char ** argv) {
     }
     if (is_method) {
       if (method_named) {
-        fprintf(stderr, "%s: only one of --deflate, --deflate64, --bzip2, --zstd, --xz, --lzma\n",
+        fprintf(stderr, "%s: only one of --deflate, --deflate64, --bzip2, --zstd, --xz, --ppmd, --lzma\n",
             argv[0]);
         return 2;
       }

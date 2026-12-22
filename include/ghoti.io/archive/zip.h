@@ -58,7 +58,7 @@
  * descriptor) has ::GARC_Member::size_unknown set and a size of 0 until its
  * data has been read; the decoder's own end of stream says where the data
  * stops, so what can be read that way is deflate, deflate64, zstd, bzip2, xz,
- * and LZMA with its end marker - each decoder asked for one stream, so the
+ * PPMd, and LZMA with its end marker - each decoder asked for one stream, so the
  * descriptor after it is not taken for a second. A stored member with a descriptor has no end of its own,
  * so its end is the first descriptor whose CRC-32 and sizes are those of the
  * data before it, as Info-ZIP's and libarchive's streaming readers find it; a
@@ -155,7 +155,7 @@ typedef enum {
   GARC_ZIP_METHOD_LZMA = 14,     ///< A header, then raw LZMA. Read and written.
   GARC_ZIP_METHOD_ZSTD = 93,     ///< A zstd frame. Read and written.
   GARC_ZIP_METHOD_XZ = 95,       ///< A complete `.xz` file. Read and written.
-  GARC_ZIP_METHOD_PPMD = 98,     ///< Refused; no codec.
+  GARC_ZIP_METHOD_PPMD = 98,     ///< PPMd variant I behind a two-byte header. Read and written.
   GARC_ZIP_METHOD_AES = 99       ///< WinZip AES; the real method is in 0x9901.
 } GARC_Zip_Method;
 

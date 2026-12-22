@@ -181,6 +181,22 @@
 /** The dictionary size, 8 MiB. */
 #define ZIP_LZMA_DICT (1u << 23)
 
+/** PPMd's order, and its memory in MiB: what 7-Zip uses at its default level. */
+#define ZIP_PPMD_ORDER 8u
+#define ZIP_PPMD_MEMORY_MIB 16u
+
+/** The two bytes in front of a method-98 member's stream. */
+#define ZIP_PPMD_HEADER_SIZE 2u
+
+/**
+ * The most one byte can cost in a PPMd member.
+ *
+ * A byte is coded by an escape from each longer context and then in the one
+ * that has it, at most ZIP_PPMD_ORDER + 2 steps, and a step leaves a range
+ * that at most four bytes refill.
+ */
+#define ZIP_PPMD_WORST_BYTE ((ZIP_PPMD_ORDER + 2u) * 4u)
+
 /** 0x9901 is an 11-byte extra: header, then a 7-byte AE-2 payload. */
 #define ZIP_AES_EXTRA_SIZE 11u
 
@@ -234,6 +250,8 @@ static const char * zip_encoder_name(uint16_t method) {
       return "zstd";
     case GARC_ZIP_METHOD_LZMA:
       return "lzma";
+    case GARC_ZIP_METHOD_PPMD:
+      return "ppmd8";
     default:
       return NULL;
   }
@@ -468,6 +486,14 @@ uint64_t garc_zip_compressed_ceiling(uint64_t size, uint16_t method) {
     }
     return expanded + (uint64_t)ZIP_LZMA_HEADER_SIZE;
   }
+  if (method == GARC_ZIP_METHOD_PPMD) {
+    // No encode bound either. The end mark costs what a byte can, and the flush
+    // after it is four bytes, which the byte's fourfold steps leave room for.
+    if (size > (UINT64_MAX - ZIP_PPMD_HEADER_SIZE) / ZIP_PPMD_WORST_BYTE - 2u) {
+      return UINT64_MAX;
+    }
+    return (size + 2u) * ZIP_PPMD_WORST_BYTE + ZIP_PPMD_HEADER_SIZE;
+  }
   return size;
 }
 
@@ -539,7 +565,8 @@ static uint16_t zip_version_needed(const GARC_Zip_Write_State * zip) {
   }
   if (zip->method == GARC_ZIP_METHOD_ZSTD
       || zip->method == GARC_ZIP_METHOD_XZ
-      || zip->method == GARC_ZIP_METHOD_LZMA) {
+      || zip->method == GARC_ZIP_METHOD_LZMA
+      || zip->method == GARC_ZIP_METHOD_PPMD) {
     return ZIP_VERSION_NEEDED_CODEC;
   }
   if (zip->method == GARC_ZIP_METHOD_BZIP2) {
@@ -613,6 +640,17 @@ static GARC_Result zip_deflate_begin(GARC_Writer * writer) {
       return GARC_ERR_OOM;
     }
     if (gcomp_options_set_bool(options, "lzma.raw", 1) != GCOMP_OK) {
+      gcomp_options_destroy(options);
+      return GARC_ERR_OOM;
+    }
+  }
+  else if (zip->method == GARC_ZIP_METHOD_PPMD) {
+    const GARC_Member_Ppmd ppmd
+        = {ZIP_PPMD_ORDER, (uint64_t)ZIP_PPMD_MEMORY_MIB << 20, 0};
+    if (gcomp_options_create(&options) != GCOMP_OK) {
+      return GARC_ERR_OOM;
+    }
+    if (garc_codec_ppmd_options(options, &ppmd) != GARC_OK) {
       gcomp_options_destroy(options);
       return GARC_ERR_OOM;
     }
@@ -740,6 +778,14 @@ static GARC_Result zip_write_lzma_header(GARC_Writer * writer) {
   return zip_deflate_emit_bytes(writer, header, sizeof(header));
 }
 
+/** The two bytes a method-98 member carries in front of its stream. */
+static GARC_Result zip_write_ppmd_header(GARC_Writer * writer) {
+  uint8_t header[ZIP_PPMD_HEADER_SIZE];
+  garc_zip_put16(header,
+      (uint16_t)((ZIP_PPMD_ORDER - 1u) | ((ZIP_PPMD_MEMORY_MIB - 1u) << 4)));
+  return zip_deflate_emit_bytes(writer, header, sizeof(header));
+}
+
 GARC_Result garc_zip_write_member(
     GARC_Writer * writer, const GARC_Member * member) {
   GARC_Zip_Write_State * zip = &writer->zip;
@@ -832,7 +878,8 @@ GARC_Result garc_zip_write_member(
   const int compresses = asked == GARC_ZIP_METHOD_DEFLATE
       || asked == GARC_ZIP_METHOD_DEFLATE64
       || asked == GARC_ZIP_METHOD_BZIP2 || asked == GARC_ZIP_METHOD_ZSTD
-      || asked == GARC_ZIP_METHOD_XZ || asked == GARC_ZIP_METHOD_LZMA;
+      || asked == GARC_ZIP_METHOD_XZ || asked == GARC_ZIP_METHOD_LZMA
+      || asked == GARC_ZIP_METHOD_PPMD;
   zip->method = compresses && size && member->type != GARC_MEMBER_SYMLINK
       ? asked : (uint16_t)GARC_ZIP_METHOD_STORED;
   // A directory has no data. A file, an empty file and a symlink do, and the
@@ -863,7 +910,8 @@ GARC_Result garc_zip_write_member(
   }
   if (!zip->aes && (zip->method == GARC_ZIP_METHOD_ZSTD
                        || zip->method == GARC_ZIP_METHOD_XZ
-                       || zip->method == GARC_ZIP_METHOD_LZMA)) {
+                       || zip->method == GARC_ZIP_METHOD_LZMA
+                       || zip->method == GARC_ZIP_METHOD_PPMD)) {
     // The zip64 end record's version is the highest a member asked for.
     // Cleartext zstd, xz and LZMA ask for 63. AES stays 51 on the member, and
     // that member does not raise this.
@@ -1109,6 +1157,12 @@ GARC_Result garc_zip_write_member(
 
   if (zip->method == GARC_ZIP_METHOD_LZMA) {
     result = zip_write_lzma_header(writer);
+    if (result != GARC_OK) {
+      return result;
+    }
+  }
+  if (zip->method == GARC_ZIP_METHOD_PPMD) {
+    result = zip_write_ppmd_header(writer);
     if (result != GARC_OK) {
       return result;
     }

@@ -147,6 +147,9 @@ struct ZipBuilderMember {
   bool override_sizes = false;
   uint32_t central_size = 0;
   uint32_t central_compressed_size = 0;
+  /** The uncompressed size in the *local* header, which a pipe reader goes by. */
+  bool override_local_size = false;
+  uint32_t local_size = 0;
   /** Claim a name longer than the one written, to run the entry past the end. */
   bool override_name_length = false;
   uint16_t name_length = 0;
@@ -308,7 +311,8 @@ public:
       append16(header, member.dos_date);
       append32(header, member.crc);
       append32(header, static_cast<uint32_t>(member.data.size()));
-      append32(header, static_cast<uint32_t>(member.data.size()));
+      append32(header, member.override_local_size ? member.local_size
+          : static_cast<uint32_t>(member.data.size()));
       append16(header, static_cast<uint16_t>(local_name.size()));
       append16(header, static_cast<uint16_t>(member.local_extra.size()));
       out += header;

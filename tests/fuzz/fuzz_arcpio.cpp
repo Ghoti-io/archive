@@ -66,6 +66,7 @@ bool documented(GARC_Result result) {
     case GARC_ERR_LIMIT_TOTAL_BYTES:
     case GARC_ERR_LIMIT_NAME_BYTES:
     case GARC_ERR_LIMIT_EXTRA_BYTES:
+    case GARC_ERR_LIMIT_PPMD_MEMORY:
     case GARC_ERR_LIMIT_CODEC_BYTES:
       return true;
     default:

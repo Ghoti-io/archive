@@ -340,6 +340,19 @@ GARC_Result garc_stream_create_decompress_with_allocator(GARC_Stream * inner,
   return GARC_OK;
 }
 
+GARC_Result garc_codec_ppmd_options(
+    gcomp_options_t * options, const GARC_Member_Ppmd * ppmd) {
+  if (gcomp_options_set_uint64(options, "ppmd8.order", ppmd->order) != GCOMP_OK
+      || gcomp_options_set_uint64(
+             options, "ppmd8.memory_size", ppmd->memory_size)
+          != GCOMP_OK
+      || gcomp_options_set_bool(options, "ppmd8.cut_off", ppmd->cut_off)
+          != GCOMP_OK) {
+    return GARC_ERR_OOM;
+  }
+  return GARC_OK;
+}
+
 ////////////////////////////////////////////////////////////////////////
 // One member's decoder
 ////////////////////////////////////////////////////////////////////////
@@ -371,7 +384,8 @@ struct GARC_Member_Codec {
 GARC_Result garc_member_codec_create(const GARC_Allocator * allocator,
     GARC_Stream * inner, const char * method, uint64_t compressed_length,
     uint64_t max_output, const GARC_Member_Lzma * lzma,
-    const GARC_Member_Legacy * legacy, GARC_Member_Codec ** out_codec) {
+    const GARC_Member_Legacy * legacy, const GARC_Member_Ppmd * ppmd,
+    GARC_Member_Codec ** out_codec) {
   if (!inner || !method || !out_codec) {
     return GARC_ERR_INVALID;
   }
@@ -393,7 +407,7 @@ GARC_Result garc_member_codec_create(const GARC_Allocator * allocator,
     return result;
   }
 
-  if (max_output || lzma || legacy) {
+  if (max_output || lzma || legacy || ppmd) {
     // The arms below are `compress`'s allocator failing, not this library's,
     // so nothing here can provoke them - `make coverage` reports both as
     // unexecuted and they stay. A cap that silently failed to be set would leave
@@ -468,6 +482,14 @@ GARC_Result garc_member_codec_create(const GARC_Allocator * allocator,
     if (failed) {
       garc_member_codec_destroy(codec);
       return GARC_ERR_OOM;
+    }
+  }
+
+  if (ppmd) {
+    result = garc_codec_ppmd_options(codec->options, ppmd);
+    if (result != GARC_OK) {
+      garc_member_codec_destroy(codec);
+      return result;
     }
   }
 

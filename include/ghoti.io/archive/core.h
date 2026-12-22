@@ -39,8 +39,7 @@ extern "C" {
 /**
  * @brief Result code for archive library operations.
  *
- * Two departures from CONVENTIONS.md section 5, both deliberate and both
- * recorded in that document's departures table.
+ * Two things here differ from the usual result enum, both on purpose.
  *
  * **::GARC_END is neither success nor failure.** Walking an archive ends, and
  * the end of a well-formed archive is not an error - so a caller that treats
@@ -50,11 +49,10 @@ extern "C" {
  *
  * **There is no bare `GARC_ERR_LIMIT`.** Each cap has a status of its own.
  * A single code for every cap cannot distinguish an absent cap from a
- * defeated one, and cannot tell a test which cap fired - which makes the
- * limits untestable in exactly the way `notes/compress` records under
- * "absent cap and defeated cap return the same code". The cost is seven
- * constants where the convention has one; the benefit is that a test can
- * assert *which*. Six of the seven are ::GARC_Limits fields and the seventh,
+ * defeated one, and cannot tell a test which cap fired, so a cap that was
+ * missing would pass a test written for its neighbor. The cost is eight
+ * constants where one would do; the benefit is that a test can
+ * assert *which*. Seven of the eight are ::GARC_Limits fields and the eighth,
  * ::GARC_ERR_LIMIT_CODEC_BYTES, is a cap held by `compress` - which is exactly
  * the case a shared code would have made indistinguishable, since raising a
  * cap in the wrong library changes nothing.
@@ -98,6 +96,7 @@ typedef enum {
   GARC_ERR_LIMIT_NAME_BYTES,   ///< ::GARC_Limits.max_name_bytes exceeded.
   GARC_ERR_LIMIT_EXTRA_BYTES,  ///< ::GARC_Limits.max_extra_bytes exceeded.
   GARC_ERR_LIMIT_KEY_ROUNDS,   ///< ::GARC_Limits.max_key_rounds exceeded.
+  GARC_ERR_LIMIT_PPMD_MEMORY,  ///< ::GARC_Limits.max_ppmd_memory exceeded.
   /**
    * A cap in the *codec's* options stopped a decompressing stream.
    *
@@ -209,8 +208,8 @@ GARC_API int garc_result_is_error(GARC_Result result);
 /**
  * @brief Whether a result names one of the ::GARC_Limits caps.
  *
- * True for the seven `GARC_ERR_LIMIT_*` codes and false for everything else.
- * Six of them name a ::GARC_Limits field and ::GARC_ERR_LIMIT_CODEC_BYTES
+ * True for the eight `GARC_ERR_LIMIT_*` codes and false for everything else.
+ * Seven of them name a ::GARC_Limits field and ::GARC_ERR_LIMIT_CODEC_BYTES
  * names one in the codec's options, which is the same question to a caller
  * asking "was I stopped by a cap I could raise" and a different one to a caller
  * asking *which* - so this is for the first, and tests name the constant.
@@ -301,6 +300,14 @@ GARC_API int garc_result_is_limit(GARC_Result result);
  */
 #define GARC_DEFAULT_MAX_KEY_ROUNDS ((uint64_t)1u << 26)
 
+/**
+ * Default ::GARC_Limits.max_ppmd_memory: 1 GiB.
+ *
+ * Four times what 7-Zip asks for at its highest level, and four times the most
+ * a zip can ask.
+ */
+#define GARC_DEFAULT_MAX_PPMD_MEMORY ((uint64_t)1u << 30)
+
 /** @} */
 
 /**
@@ -353,6 +360,17 @@ typedef struct GARC_Limits {
    * fixes its own cost at 1000 rounds. Zero is no cap, as for the others.
    */
   uint64_t max_key_rounds;
+  /**
+   * Cap on the memory one PPMd decoder may take, in bytes.
+   *
+   * PPMd decodes with a block of memory the size the encoder had, taken whole
+   * before the first byte, and the archive says how much: up to 256 MiB in a
+   * zip and 4 GiB in a 7z, whatever the member holds. (LZMA's dictionary is
+   * declared too, but its decoder grows with the data.) A member that asks for
+   * more is listed, and reading it is ::GARC_ERR_LIMIT_PPMD_MEMORY. Zero is no
+   * cap, as for the others.
+   */
+  uint64_t max_ppmd_memory;
 } GARC_Limits;
 
 /**

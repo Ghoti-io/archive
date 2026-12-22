@@ -126,7 +126,8 @@ typedef enum {
   GARC_SEVENZ_BZIP2,     ///< bzip2.
   GARC_SEVENZ_DEFLATE,   ///< Raw deflate.
   GARC_SEVENZ_COPY,      ///< Stored.
-  GARC_SEVENZ_DEFLATE64  ///< Raw deflate64 (a 64 KB window), coder 04 01 09.
+  GARC_SEVENZ_DEFLATE64, ///< Raw deflate64 (a 64 KB window), coder 04 01 09.
+  GARC_SEVENZ_PPMD       ///< PPMd variant H, order 6 with 16 MiB: best on text, and slow to read.
 } GARC_SevenZ_Method;
 
 /**
@@ -227,7 +228,8 @@ typedef struct GARC_Writer_Options {
    *
    * ::GARC_ZIP_METHOD_STORED is the default. ::GARC_ZIP_METHOD_DEFLATE,
    * ::GARC_ZIP_METHOD_DEFLATE64, ::GARC_ZIP_METHOD_BZIP2, ::GARC_ZIP_METHOD_ZSTD,
-   * ::GARC_ZIP_METHOD_XZ and ::GARC_ZIP_METHOD_LZMA are accepted beside it. Every other value is refused
+   * ::GARC_ZIP_METHOD_XZ, ::GARC_ZIP_METHOD_LZMA and ::GARC_ZIP_METHOD_PPMD
+   * (order 8 with 16 MiB, 7-Zip's default) are accepted beside it. Every other value is refused
    * by ::garc_writer_create() with ::GARC_ERR_UNSUPPORTED, including methods
    * this library can *read*. Reading a method means having a decoder for it;
    * writing one means choosing to produce it. Bzip2, zstd and LZMA are refused
@@ -555,7 +557,7 @@ GARC_API GARC_Result garc_writer_finish(GARC_Writer * writer);
  * Its compressed - and encrypted - bytes, CRC, method, times, attributes,
  * comment and extra fields, with nothing decompressed, recompressed,
  * decrypted or re-encrypted, so no password is needed and a method this
- * library cannot write (implode, PPMd) is carried unchanged. Only zip into zip,
+ * library cannot write (implode, or one it cannot read) is carried unchanged. Only zip into zip,
  * from a split set or into one (::GARC_Writer_Options.zip_volume_size): the
  * header and descriptor are kept whole in one volume and the data runs across.
  */

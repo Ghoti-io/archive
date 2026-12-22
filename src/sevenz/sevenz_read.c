@@ -1034,6 +1034,31 @@ static GARC_Result wrap_lzma(const Coder * coder, const uint8_t * props,
   return GARC_OK;
 }
 
+/**
+ * PPMd's properties: the order, then the memory size in four bytes.
+ *
+ * Decided as 7-Zip decides it: more than five bytes are taken and the rest
+ * ignored, and numbers outside the format's range are a method that is not
+ * supported rather than damage. @p cap is ::GARC_Limits.max_ppmd_memory.
+ */
+static GARC_Result ppmd_props(const Coder * coder, const uint8_t * props,
+    uint64_t cap, uint64_t * order, uint64_t * memory) {
+  if (coder->props_len < 5u) {
+    return GARC_ERR_UNSUPPORTED;
+  }
+  *order = props[0];
+  *memory = (uint64_t)props[1] | ((uint64_t)props[2] << 8)
+      | ((uint64_t)props[3] << 16) | ((uint64_t)props[4] << 24);
+  if (*order < 2u || *order > 64u || *memory < 2048u
+      || *memory > (uint64_t)0xFFFFFFFFu - 36u) {
+    return GARC_ERR_UNSUPPORTED;
+  }
+  if (cap && *memory > cap) {
+    return GARC_ERR_LIMIT_PPMD_MEMORY;
+  }
+  return GARC_OK;
+}
+
 /** What this library does with a coder id. */
 typedef enum {
   SZM_COPY,        ///< No coder: the bytes are stored.
@@ -1042,11 +1067,12 @@ typedef enum {
   SZM_BZIP2,       ///< bzip2.
   SZM_DEFLATE,     ///< Raw deflate.
   SZM_DEFLATE64,   ///< Raw deflate64.
+  SZM_PPMD,        ///< PPMd variant H, with an order and a memory size.
   SZM_DELTA,       ///< The delta filter.
   SZM_BCJ,         ///< A branch filter; the architecture is returned beside it.
   SZM_BCJ2,        ///< BCJ2: four inputs, one output.
   SZM_AES,         ///< 7-Zip's AES-256 with its SHA-256 key derivation.
-  SZM_UNSUPPORTED  ///< Anything else: PPMd, another cipher, an unknown id.
+  SZM_UNSUPPORTED  ///< Anything else: another cipher, an unknown id.
 } Sz_Kind;
 
 /** Map a coder id to what this library does with it. */
@@ -1065,6 +1091,7 @@ static Sz_Kind coder_kind(const Coder * c, const char ** arch) {
     case 0x040202u: return SZM_BZIP2;
     case 0x040108u: return SZM_DEFLATE;
     case 0x040109u: return SZM_DEFLATE64;
+    case 0x030401u: return SZM_PPMD;
     case 0x04u: case 0x03030103u: *arch = "x86"; return SZM_BCJ;
     case 0x05u: case 0x03030205u: *arch = "powerpc"; return SZM_BCJ;
     case 0x06u: case 0x03030401u: *arch = "ia64"; return SZM_BCJ;
@@ -1092,6 +1119,7 @@ typedef struct {
   const Streams * s;          ///< The tables the folder is in.
   const Folder * f;           ///< The folder.
   Sz_Password * password;     ///< The password, or NULL when none was set.
+  uint64_t ppmd_cap;          ///< ::GARC_Limits.max_ppmd_memory; 0 is none.
   Chain * chain;              ///< Where every stream built is kept.
   uint32_t in_base[SZ_MAX_CODERS];  ///< Each coder's first in-stream index.
   uint32_t out_base[SZ_MAX_CODERS]; ///< Each coder's first out-stream index.
@@ -1199,6 +1227,23 @@ static GARC_Result graph_simple(Graph * g, const Coder * coder, Sz_Kind kind,
     case SZM_DEFLATE64:
       method = "deflate64";
       break;
+    case SZM_PPMD: {
+      method = "ppmd7";
+      uint64_t order = 0;
+      uint64_t memory = 0;
+      r = ppmd_props(coder, props, g->ppmd_cap, &order, &memory);
+      // 7z writes no end mark: the size is where the decoder stops.
+      if (r == GARC_OK
+          && (gcomp_options_set_uint64(o, "ppmd7.order", order) != GCOMP_OK
+              || gcomp_options_set_uint64(o, "ppmd7.memory_size", memory)
+                  != GCOMP_OK
+              || gcomp_options_set_uint64(
+                     o, "ppmd7.uncompressed_size", out_size)
+                  != GCOMP_OK)) {
+        r = GARC_ERR_OOM;
+      }
+      break;
+    }
     case SZM_DELTA:
       method = "delta";
       if (coder->props_len > 1u) {
@@ -1298,14 +1343,15 @@ static GARC_Result graph_out(Graph * g, uint32_t out, GARC_Stream ** result) {
  * unreadable by this library is decided before anything is built, so that an
  * archive with such a folder is still an archive to list: a coder this library
  * has no codec for, or one with a stream count its method does not have, is
- * ::GARC_ERR_UNSUPPORTED; an AES coder with no password set is
+ * ::GARC_ERR_UNSUPPORTED; a PPMd coder that wants more memory than @p ppmd_cap
+ * is ::GARC_ERR_LIMIT_PPMD_MEMORY; an AES coder with no password set is
  * ::GARC_ERR_PASSWORD_REQUIRED. A graph that is not a graph - an in-stream both
  * bound and packed or neither, an out-stream bound twice, a cycle - is
  * ::GARC_ERR_CORRUPT.
  */
 static GARC_Result chain_open(const GARC_Allocator * a, GARC_Stream * stream,
     uint64_t origin, uint64_t stream_size, int have_size, const Streams * s,
-    uint32_t fi, Sz_Password * password, Chain * chain) {
+    uint32_t fi, Sz_Password * password, uint64_t ppmd_cap, Chain * chain) {
   const Folder * f = &s->folders[fi];
   Graph g;
   memset(&g, 0, sizeof(g));
@@ -1327,6 +1373,12 @@ static GARC_Result chain_open(const GARC_Allocator * a, GARC_Stream * stream,
     }
     if (kind == SZM_AES) {
       needs_password = 1;
+    }
+    if (kind == SZM_PPMD) {
+      uint64_t order = 0;
+      uint64_t memory = 0;
+      TRY(ppmd_props(coder, s->props ? s->props + coder->props_off : NULL,
+          ppmd_cap, &order, &memory));
     }
   }
   if (total_out != f->nout || f->nbind + f->npacked != total_in) {
@@ -1370,6 +1422,7 @@ static GARC_Result chain_open(const GARC_Allocator * a, GARC_Stream * stream,
   g.s = s;
   g.f = f;
   g.password = password;
+  g.ppmd_cap = ppmd_cap;
   g.chain = chain;
   GARC_Result result = graph_out(&g, top, &chain->top);
   if (result != GARC_OK) {
@@ -1381,7 +1434,8 @@ static GARC_Result chain_open(const GARC_Allocator * a, GARC_Stream * stream,
 /** Decode a folder wholly into memory: used for an encoded header. */
 static GARC_Result folder_to_memory(const GARC_Allocator * a,
     GARC_Stream * stream, uint64_t origin, uint64_t stream_size, int have_size,
-    const Streams * s, uint32_t fi, Sz_Password * password, uint8_t ** out,
+    const Streams * s, uint32_t fi, Sz_Password * password, uint64_t ppmd_cap,
+    uint8_t ** out,
     size_t * out_len) {
   const Folder * f = &s->folders[fi];
   const uint64_t size = folder_unpack_size(s, f);
@@ -1390,7 +1444,8 @@ static GARC_Result folder_to_memory(const GARC_Allocator * a,
   }
   Chain chain;
   GARC_Result result = chain_open(
-      a, stream, origin, stream_size, have_size, s, fi, password, &chain);
+      a, stream, origin, stream_size, have_size, s, fi, password, ppmd_cap,
+      &chain);
   if (result != GARC_OK) {
     return result;
   }
@@ -1962,6 +2017,7 @@ static GARC_Result header_decode(GARC_Archive * archive, struct GARC_SevenZ * z,
     if (result == GARC_OK) {
       result = folder_to_memory(a, stream, z->origin, z->stream_size,
           z->have_size, &enc, 0, z->have_password ? &z->password : NULL,
+          archive->limits.max_ppmd_memory,
           &decoded, &decoded_len);
     }
     streams_free(a, &enc);
@@ -2159,9 +2215,11 @@ GARC_Result garc_sevenz_next(GARC_Archive * archive) {
       z->folder_size = folder_unpack_size(&z->main, f);
       result = chain_open(a, archive->stream, z->origin, z->stream_size,
           z->have_size, &z->main, z->folder_cursor,
-          z->have_password ? &z->password : NULL, &z->chain);
+          z->have_password ? &z->password : NULL,
+          archive->limits.max_ppmd_memory, &z->chain);
       if (result == GARC_ERR_UNSUPPORTED
-          || result == GARC_ERR_PASSWORD_REQUIRED) {
+          || result == GARC_ERR_PASSWORD_REQUIRED
+          || result == GARC_ERR_LIMIT_PPMD_MEMORY) {
         /* The metadata is good; the data is not readable. */
         archive->data_refusal = result;
         result = GARC_OK;

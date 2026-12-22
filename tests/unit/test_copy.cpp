@@ -328,7 +328,7 @@ TEST(CopyMember, EveryFixtureCopiesIntoTarAndZipOrRefusesCleanly) {
   }
   EXPECT_GT(members, 300u);
   // The corpus has members no writer can take (devices into zip) and members
-  // this library cannot read (PPMd, BCJ2): refusals the copy must survive.
+  // this library cannot read (encrypted, with no password): refusals the copy must survive.
   EXPECT_GT(refusals, 0u);
 }
 
@@ -386,9 +386,7 @@ void raw_copy_corpus(uint64_t volume) {
   }
   // Every member of the zip corpus, 81 of them when this was written.
   EXPECT_GE(members, 81u);
-  // sevenzip-ppmd.zip is the case this exists for: a method with no codec here,
-  // carried across unchanged.
-  EXPECT_GT(unreadable, 0u);
+  EXPECT_EQ(unreadable, 0u);
   // Few fixtures are large enough to cross a volume, which the test below
   // makes up for.
 }
@@ -449,6 +447,39 @@ uint16_t le16(const std::vector<uint8_t> & bytes, size_t at) {
 }
 
 } // namespace
+
+TEST(CopyMember, ARawZipCopyCarriesAMethodWithNoCodec) {
+  // 97 is WavPack, which nothing here decodes; the bytes are carried as they
+  // are, and read as they did: refused by the method's number.
+  std::vector<uint8_t> bytes;
+  for (const std::string & path : fixtures("zip", ".zip")) {
+    if (path.find("sevenzip-ppmd.zip") != std::string::npos) {
+      bytes = read_fixture(path);
+    }
+  }
+  ASSERT_FALSE(bytes.empty());
+  for (size_t i = 0; i + 12u < bytes.size(); ++i) {
+    if (std::memcmp(&bytes[i], "PK\x03\x04", 4) == 0) {
+      bytes[i + 8u] = 97u;
+    }
+    if (std::memcmp(&bytes[i], "PK\x01\x02", 4) == 0) {
+      bytes[i + 10u] = 97u;
+    }
+  }
+  const Copied copied = copy_all(bytes, GARC_FORMAT_ZIP, GARC_COPY_RAW, 0);
+  ASSERT_EQ(copied.finished, GARC_OK);
+  EXPECT_TRUE(copied.refused.empty());
+  GARC_Result opened = GARC_OK;
+  const std::vector<Read> before = read_all(bytes, &opened);
+  const std::vector<Read> after = read_all(copied.bytes, &opened);
+  ASSERT_EQ(opened, GARC_OK);
+  ASSERT_EQ(before.size(), 1u);
+  ASSERT_EQ(after.size(), 1u);
+  EXPECT_EQ(after[0].zip_method, 97u);
+  EXPECT_EQ(after[0].result, GARC_ERR_UNSUPPORTED);
+  EXPECT_EQ(after[0].zip_crc, before[0].zip_crc);
+  EXPECT_EQ(after[0].zip_compressed, before[0].zip_compressed);
+}
 
 TEST(CopyMember, ARawZipCopyKeepsTheStoredBytesOfEveryMember) {
   raw_copy_corpus(0);

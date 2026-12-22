@@ -9,7 +9,7 @@
  * contained name into an escape - which is real and is not the same as knowing the
  * answer. This one knows it for free, because an archive it writes is an archive
  * the reader reads, and the members that come back either are the members that
- * went in or they are not. `notes/` records the limit of that: a writer and a reader
+ * went in or they are not. The limit of that: a writer and a reader
  * that share a misunderstanding agree perfectly, so what this finds is a field in
  * the wrong offset, a length off by one, a padding rule applied twice - not a
  * field with the wrong meaning. `make check-oracle` asks something other than

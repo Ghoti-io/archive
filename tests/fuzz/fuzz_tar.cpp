@@ -107,6 +107,7 @@ bool documented(GARC_Result result) {
     case GARC_ERR_NOT_SEEKABLE:
     // A zip read off a pipe, which this harness walks when the input is one:
     // its codec's cap and its password statuses are the zip reader's own.
+    case GARC_ERR_LIMIT_PPMD_MEMORY:
     case GARC_ERR_LIMIT_CODEC_BYTES:
     case GARC_ERR_PASSWORD_REQUIRED:
     case GARC_ERR_PASSWORD_REJECTED:

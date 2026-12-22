@@ -122,6 +122,7 @@ bool documented(GARC_Result result) {
     case GARC_ERR_LIMIT_TOTAL_BYTES:
     case GARC_ERR_LIMIT_NAME_BYTES:
     case GARC_ERR_LIMIT_EXTRA_BYTES:
+    case GARC_ERR_LIMIT_PPMD_MEMORY:
     case GARC_ERR_LIMIT_CODEC_BYTES:
     case GARC_ERR_PASSWORD_REQUIRED:
     case GARC_ERR_PASSWORD_REJECTED:
@@ -259,6 +260,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
 
   GARC_Limits limits;
   garc_limits_default(&limits);
+  // PPMd takes what an input declares, at once.
+  limits.max_ppmd_memory = (uint64_t)1u << 24;
   if (tight_caps) {
     // Small enough that a plausible archive reaches them, so the limit arms are
     // explored on the rewind's walk as well as the first one. The interesting

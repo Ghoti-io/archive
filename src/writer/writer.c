@@ -243,6 +243,7 @@ static GARC_Result writer_create(GARC_Sink * sink, GARC_Format format,
       case GARC_ZIP_METHOD_ZSTD:
       case GARC_ZIP_METHOD_XZ:
       case GARC_ZIP_METHOD_LZMA:
+      case GARC_ZIP_METHOD_PPMD:
         break;
       default:
         // Every other value, the readable ones included. Refused here rather than
@@ -286,6 +287,7 @@ static GARC_Result writer_create(GARC_Sink * sink, GARC_Format format,
       case GARC_SEVENZ_DEFLATE:
       case GARC_SEVENZ_DEFLATE64:
       case GARC_SEVENZ_COPY:
+      case GARC_SEVENZ_PPMD:
         break;
       default:
         return GARC_ERR_INVALID;

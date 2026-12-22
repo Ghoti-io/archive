@@ -213,6 +213,9 @@ static const struct {
   // **One xz archive**, treated like zstd.zip: only 7-Zip is asked.
   {"xz.zip", GARC_ZIP_SIZES_LOCAL, 1, 0, GARC_ZIP_METHOD_XZ, 0,
       "xz members, method 95, a complete .xz file, version 63"},
+  // **One PPMd archive**, the same: 7-Zip is the reference.
+  {"ppmd.zip", GARC_ZIP_SIZES_LOCAL, 1, 0, GARC_ZIP_METHOD_PPMD, 0,
+      "PPMd members, method 98, a two-byte header, an end mark, version 63"},
   // **One deflate64 archive.** unzip, bsdtar and 7-Zip read method 9; Python's
   // zipfile raises NotImplementedError, so it is not asked. Version needed is 21.
   {"deflate64.zip", GARC_ZIP_SIZES_LOCAL, 1, 0, GARC_ZIP_METHOD_DEFLATE64, 0,

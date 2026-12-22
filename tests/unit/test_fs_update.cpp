@@ -543,7 +543,7 @@ TEST_F(FsUpdate, AppendingInPlaceToEverySevenZipFixtureKeepsWhatItHad) {
   for (const char * name : {"arm64.7z", "arm.7z", "armt.7z", "basic.7z", "bcj2.7z",
            "bcj2-copy.7z", "bcj2-mf.7z", "bcj.7z", "bzip2.7z", "copy.7z",
            "deflate64.7z", "deflate.7z", "delta.7z", "ia64.7z", "lzma.7z",
-           "nonsolid.7z", "plainhdr.7z", "ppc.7z", "riscv.7z", "sparc.7z",
+           "nonsolid.7z", "plainhdr.7z", "ppc.7z", "ppmd.7z", "riscv.7z", "sparc.7z",
            "symlink.7z", "aes.7z", "aes-nonsolid.7z", "aes-copy.7z",
            "aes-bcj2.7z"}) {
     SCOPED_TRACE(name);
@@ -576,7 +576,7 @@ TEST_F(FsUpdate, AppendingInPlaceToEverySevenZipFixtureKeepsWhatItHad) {
     gcu_file_remove(at("x.7z").c_str());
     ++fixtures;
   }
-  EXPECT_EQ(fixtures, 25u);
+  EXPECT_EQ(fixtures, 26u);
 }
 
 TEST_F(FsUpdate, AnEncryptedSevenZipIsNeverWrittenBackInTheClear) {

@@ -268,8 +268,8 @@ std::vector<Row> manifest() {
 }
 
 const char * const kReadable[] = {"basic.7z", "copy.7z", "lzma.7z", "bzip2.7z",
-    "deflate.7z", "deflate64.7z", "nonsolid.7z", "plainhdr.7z", "delta.7z", "bcj.7z",
-    "arm64.7z", "bcj2.7z", "bcj2-copy.7z", "bcj2-mf.7z"};
+    "deflate.7z", "deflate64.7z", "ppmd.7z", "ppmd-small.7z",
+    "nonsolid.7z", "plainhdr.7z", "delta.7z", "bcj.7z", "arm64.7z", "bcj2.7z", "bcj2-copy.7z", "bcj2-mf.7z"};
 
 /** The password of every AES fixture, as UTF-8: make_sevenz_corpus.py's PASSWORD. */
 const std::string kPassword = "ghoti-p\xC3\xA4ss-\xF0\x9F\x98\x80";

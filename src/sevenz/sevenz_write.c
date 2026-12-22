@@ -207,6 +207,10 @@ static GARC_Result szw_grow(const GARC_Allocator * a, void * slot,
   return GARC_OK;
 }
 
+/** PPMd's order and memory: what 7-Zip uses at its default level. */
+#define SZW_PPMD_ORDER 6u
+#define SZW_PPMD_MEMORY (1u << 24)
+
 static const char * szw_encoder_name(GARC_SevenZ_Method method) {
   switch (method) {
     case GARC_SEVENZ_LZMA2:
@@ -217,6 +221,8 @@ static const char * szw_encoder_name(GARC_SevenZ_Method method) {
       return "bzip2";
     case GARC_SEVENZ_DEFLATE64:
       return "deflate64";
+    case GARC_SEVENZ_PPMD:
+      return "ppmd7";
     default:
       return "deflate";
   }
@@ -580,13 +586,22 @@ static GARC_Result szw_encoder(const char * name, const char * arch,
     GARC_SevenZ_Method method, uint64_t dict, gcomp_encoder_t ** out,
     gcomp_options_t ** out_options) {
   gcomp_options_t * options = NULL;
-  if (method == GARC_SEVENZ_LZMA || method == GARC_SEVENZ_LZMA2 || arch) {
+  if (method == GARC_SEVENZ_LZMA || method == GARC_SEVENZ_LZMA2
+      || method == GARC_SEVENZ_PPMD || arch) {
     if (gcomp_options_create(&options) != GCOMP_OK) {
       return GARC_ERR_OOM;
     }
     int failed = 0;
     if (arch) {
       failed = gcomp_options_set_string(options, "bcj.arch", arch) != GCOMP_OK;
+    }
+    else if (method == GARC_SEVENZ_PPMD) {
+      failed = gcomp_options_set_uint64(
+                   options, "ppmd7.order", SZW_PPMD_ORDER) != GCOMP_OK
+          || gcomp_options_set_uint64(
+                 options, "ppmd7.memory_size", SZW_PPMD_MEMORY) != GCOMP_OK
+          // 7-Zip takes an end mark for damage: the size is in the header.
+          || gcomp_options_set_bool(options, "ppmd7.end_mark", 0) != GCOMP_OK;
     }
     else {
       const char * key = method == GARC_SEVENZ_LZMA ? "lzma.dict_size"
@@ -1046,6 +1061,15 @@ static void put_coder(GARC_Buffer * b, const GARC_Allocator * a,
     }
     case GARC_SEVENZ_DEFLATE64: {
       const uint8_t rec[] = {0x03u, 0x04u, 0x01u, 0x09u};
+      put_bytes(b, a, rec, sizeof(rec), status);
+      break;
+    }
+    case GARC_SEVENZ_PPMD: {
+      uint8_t rec[] = {0x23u, 0x03u, 0x04u, 0x01u, 0x05u,
+          (uint8_t)SZW_PPMD_ORDER, 0, 0, 0, 0};
+      for (unsigned i = 0; i < 4u; ++i) {
+        rec[6u + i] = (uint8_t)(SZW_PPMD_MEMORY >> (8u * i));
+      }
       put_bytes(b, a, rec, sizeof(rec), status);
       break;
     }

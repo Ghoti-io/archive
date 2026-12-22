@@ -78,7 +78,7 @@ for the fields that hold the `0xFFFFFFFF` marker, which is why `zip -fz` produce
 an eight-byte field where a reader consuming the values positionally expects
 sixteen.
 
-**Methods 0, 1, 2 to 6, 8, 9, 12, 14, 93 and 95 are read**, through `compress`: a member is a
+**Methods 0, 1, 2 to 6, 8, 9, 12, 14, 93, 95 and 98 are read**, through `compress`: a member is a
 bounded view of the file with a decoder over it, so method 8 is RFC 1951 raw,
 method 12 a bare bzip2 stream, method 93 a zstd frame, and method 95 a complete `.xz` file. Method 14 is a small
 header and then raw LZMA (`lzma.raw`), not a `.lzma` file. **Method 9 is
@@ -89,8 +89,9 @@ Methods 1 (shrink), 2 to 5 (reduce) and 6 (implode) are PKWARE's earliest and
 are read only: they have no end marker, so the reader hands the decoder what the
 container knows - the reduce factor from the method number, the implode
 dictionary and literal tree from two bits of the general purpose flags, and the
-member's size. 98 is refused, with a status and an accessor that
-**name the method number**, so the refusal is a to-do list. ZipCrypto and WinZip
+member's size. Method 98 is PPMd (variant I) behind two bytes that say its order
+and memory. Any other number is refused, with a status and an accessor that
+**name the method number**. ZipCrypto and WinZip
 AES are named separately from each other and from "unsupported", because a caller
 needs to know whether a password could ever help.
 
@@ -98,7 +99,7 @@ needs to know whether a password could ever help.
 seeks and is `GARC_ERR_NOT_SEEKABLE` on a pipe. The header is read whole (at most
 64 MiB), checked against its CRC, and decoded first when it is encoded, which is
 7-Zip's default. A folder is a graph of coders and is read as one, whatever its
-bind pairs say: copy, LZMA, LZMA2, bzip2, deflate, deflate64, delta, and the x86,
+bind pairs say: copy, LZMA, LZMA2, PPMd, bzip2, deflate, deflate64, delta, and the x86,
 PowerPC, IA-64, ARM, ARM Thumb, SPARC, ARM64 and RISC-V branch filters, all
 through `compress`; **BCJ2**, whose four packed streams are read at once from the
 one archive stream; and **7-Zip's AES**, given a password with
@@ -111,8 +112,9 @@ caps the work one archive can ask for. **A solid
 archive is one folder**, so reaching a later member means decoding the earlier
 ones and discarding them; that is paid when you advance, not up front. Every
 file's CRC-32 is checked when its last byte is read. What is refused, with
-`GARC_ERR_UNSUPPORTED` on the member's *data* and not on the walk, is PPMd and a
-coder id this library does not know. Names are UTF-16 in the format
+`GARC_ERR_UNSUPPORTED` on the member's *data* and not on the walk, is a
+coder id this library does not know. A PPMd decoder takes the memory the archive
+declares, at once, so `GARC_Limits.max_ppmd_memory` (1 GiB) bounds it. Names are UTF-16 in the format
 and are the one place this library converts text: they are reported as UTF-8,
 with a lone surrogate becoming U+FFFD. A time is a FILETIME and is reported with
 `GARC_TIME_FILETIME`; a Unix mode is read from the attribute word's high half
@@ -125,7 +127,7 @@ were made from.
 header after the fact, and is `GARC_ERR_NOT_SEEKABLE`). The packed streams go
 out as members arrive and the header goes out last; the 32 bytes at the front
 are reserved and then patched. LZMA2 is the default and the zero of the option,
-as in 7-Zip; LZMA, bzip2, deflate and copy are named. The archive is solid
+as in 7-Zip; LZMA, PPMd, bzip2, deflate, deflate64 and copy are named. The archive is solid
 unless `sevenz_non_solid` is set. A name must be well-formed UTF-8 (the format
 stores UTF-16, and there is none for other bytes), a symlink's target is written
 as its data, and a hard link, device or fifo is `GARC_ERR_UNSUPPORTED`. The
@@ -202,7 +204,7 @@ disagreement is `GARC_ERR_CORRUPT` from that last `garc_next()`, so what a strea
 walk hands over is provisional until it ends. A member written with a data
 descriptor has `size_unknown` set until its data is read, which is possible for
 the methods whose decoder knows where it ends (deflate, deflate64, zstd, bzip2, xz,
-LZMA with its marker), each asked for one stream so that the descriptor is not read
+PPMd, LZMA with its marker), each asked for one stream so that the descriptor is not read
 as a second. A stored member with a descriptor ends at the first descriptor whose
 CRC-32 and sizes fit the data before it, as other streaming readers find it, and a
 forged one is caught by the directory. A split zip piped in order, as `cat` gives its volumes, is read the same
@@ -475,10 +477,10 @@ composes the type bits from `GARC_Member.type` and takes only the permissions fr
 a zip symlink's target *is* its data, so the writer puts it there and the caller
 writes nothing, exactly as for a tar.
 
-**Stored, deflate, deflate64, bzip2, zstd, xz or LZMA.** `GARC_Writer_Options.zip_method` takes
-those seven and refuses every other value at create — including methods this
+**Stored, deflate, deflate64, bzip2, zstd, xz, PPMd or LZMA.** `GARC_Writer_Options.zip_method` takes
+those eight and refuses every other value at create — including methods this
 library can *read*, because reading a method means owning a decoder and writing
-one means choosing to produce it. Deflate64, bzip2, zstd, xz and LZMA are not the default: a
+one means choosing to produce it. Deflate64, bzip2, zstd, xz, PPMd and LZMA are not the default: a
 caller names them. Stored is the default, and the reason is the zero: every
 field in that struct is written so a zero-filled copy behaves like the defaults or
 is refused, and `GARC_ZIP_METHOD_STORED` is 0. A member with no data is stored
@@ -492,7 +494,7 @@ because a codec can make a member *larger* and a compressed size that crossed 4 
 afterwards would have nowhere to go. Deflate, deflate64, bzip2, zstd and xz ask
 `gcomp_encode_bound()`. LZMA has none, so the ceiling is
 `GCOMP_LZMA_MAX_EXPANSION_RATIO` times the declared size, plus the 9-byte header,
-plus any AES framing. Deflate64 needs version 21 (45 when the member is also zip64); cleartext bzip2 needs version 46; cleartext zstd, xz or LZMA
+plus any AES framing; PPMd has none either, and its ceiling is 40 times. Deflate64 needs version 21 (45 when the member is also zip64); cleartext bzip2 needs version 46; cleartext zstd, xz, PPMd or LZMA
 needs 63. A password still writes AE-2, and the real method stays in extra 0x9901;
 AES version-needed stays 51.
 

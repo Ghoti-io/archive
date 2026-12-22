@@ -224,7 +224,7 @@ std::vector<Spec> corpus() {
 
 const GARC_SevenZ_Method kMethods[] = {GARC_SEVENZ_LZMA2, GARC_SEVENZ_LZMA,
     GARC_SEVENZ_BZIP2, GARC_SEVENZ_DEFLATE, GARC_SEVENZ_DEFLATE64,
-    GARC_SEVENZ_COPY};
+    GARC_SEVENZ_COPY, GARC_SEVENZ_PPMD};
 
 }  // namespace
 

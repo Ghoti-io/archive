@@ -1811,9 +1811,10 @@ TEST(ZipWrite, Deflate64RoundTripsPastTheDeflateWindowAndSaysTwentyOne) {
   EXPECT_EQ(trip.members()[1].method, (uint16_t)GARC_ZIP_METHOD_STORED);
 }
 
-TEST(ZipWrite, Bzip2ZstdXzAndLzmaRoundTripAndLzmaCarriesItsHeader) {
+TEST(ZipWrite, EveryOtherMethodRoundTripsAndLzmaAndPpmdCarryTheirHeaders) {
   const GARC_Zip_Method methods[] = {GARC_ZIP_METHOD_BZIP2,
-      GARC_ZIP_METHOD_ZSTD, GARC_ZIP_METHOD_XZ, GARC_ZIP_METHOD_LZMA};
+      GARC_ZIP_METHOD_ZSTD, GARC_ZIP_METHOD_XZ, GARC_ZIP_METHOD_LZMA,
+      GARC_ZIP_METHOD_PPMD};
   for (GARC_Zip_Method method : methods) {
     SCOPED_TRACE(garc_zip_method_string((uint16_t)method));
     Built built(GARC_ZIP_SIZES_LOCAL, false, method);
@@ -1855,6 +1856,11 @@ TEST(ZipWrite, Bzip2ZstdXzAndLzmaRoundTripAndLzmaCarriesItsHeader) {
       EXPECT_EQ(bytes[header + 6u], 0x00u);
       EXPECT_EQ(bytes[header + 7u], 0x80u);
       EXPECT_EQ(bytes[header + 8u], 0x00u);
+    }
+    else if (method == GARC_ZIP_METHOD_PPMD) {
+      EXPECT_EQ(le16(bytes, 8u), (uint16_t)GARC_ZIP_METHOD_PPMD);
+      // Order 8 less one, 16 MiB less one, restoration method 0.
+      EXPECT_EQ(le16(bytes, 30u + 1u), 7u | (15u << 4));
     }
     else if (method == GARC_ZIP_METHOD_ZSTD) {
       EXPECT_EQ(le16(bytes, 8u), (uint16_t)GARC_ZIP_METHOD_ZSTD);
@@ -1924,6 +1930,10 @@ TEST(ZipWrite, Bzip2AndZstdUseTheEncodeBoundAndLzmaUsesTheExpansionRatio) {
       UINT64_MAX);
   EXPECT_EQ(garc_zip_compressed_ceiling(UINT64_MAX, GARC_ZIP_METHOD_ZSTD),
       UINT64_MAX);
+  EXPECT_EQ(garc_zip_compressed_ceiling(UINT64_MAX, GARC_ZIP_METHOD_PPMD),
+      UINT64_MAX);
+  EXPECT_EQ(garc_zip_compressed_ceiling(size, GARC_ZIP_METHOD_PPMD),
+      (size + 2u) * 40u + 2u);
   EXPECT_EQ(garc_zip_compressed_ceiling(UINT64_MAX, GARC_ZIP_METHOD_BZIP2),
       UINT64_MAX);
   EXPECT_EQ(garc_zip_compressed_ceiling(UINT64_MAX, GARC_ZIP_METHOD_XZ),
@@ -1966,6 +1976,7 @@ TEST(ZipWrite, CleartextCodecsRaiseZip64EndRecordVersionAndAesStaysFiftyOne) {
     {GARC_ZIP_METHOD_ZSTD, 63u},
     {GARC_ZIP_METHOD_XZ, 63u},
     {GARC_ZIP_METHOD_LZMA, 63u},
+    {GARC_ZIP_METHOD_PPMD, 63u},
   };
   for (const auto & one : codecs) {
     SCOPED_TRACE(garc_zip_method_string((uint16_t)one.method));
@@ -2015,10 +2026,10 @@ TEST(ZipWrite, AMethodBesideStoredAndDeflateIsRefusedAtCreate) {
   // Refused at create rather than at the first member, so the caller is told
   // before any bytes exist - and with GARC_ERR_UNSUPPORTED rather than
   // GARC_ERR_INVALID, because the value is a real zip method and the answer is
-  // that this writer does not produce it. Deflate64, bzip2, zstd, xz and LZMA are accepted, and
-  // they are not in this list: naming them is how a caller asks for them.
-  const GARC_Zip_Method refused[] = {GARC_ZIP_METHOD_PPMD,
-      GARC_ZIP_METHOD_AES, GARC_ZIP_METHOD_IMPLODED, GARC_ZIP_METHOD_SHRUNK,
+  // that this writer does not produce it. Deflate64, bzip2, zstd, xz, LZMA
+  // and PPMd are accepted, and they are not in this list: naming them is how a caller asks for them.
+  const GARC_Zip_Method refused[] = {GARC_ZIP_METHOD_AES,
+      GARC_ZIP_METHOD_IMPLODED, GARC_ZIP_METHOD_SHRUNK,
       GARC_ZIP_METHOD_REDUCED_4};
   for (GARC_Zip_Method method : refused) {
     SCOPED_TRACE(garc_zip_method_string((uint16_t)method));
@@ -2100,7 +2111,7 @@ TEST(ZipWrite, APasswordRoundTripsStoredAndDeflatedMembers) {
   const GARC_Zip_Method methods[] = {GARC_ZIP_METHOD_STORED,
       GARC_ZIP_METHOD_DEFLATE, GARC_ZIP_METHOD_DEFLATE64,
       GARC_ZIP_METHOD_BZIP2, GARC_ZIP_METHOD_ZSTD,
-      GARC_ZIP_METHOD_XZ, GARC_ZIP_METHOD_LZMA};
+      GARC_ZIP_METHOD_XZ, GARC_ZIP_METHOD_LZMA, GARC_ZIP_METHOD_PPMD};
   for (GARC_Zip_Method method : methods) {
     SCOPED_TRACE(garc_zip_method_string((uint16_t)method));
     Spec file;
@@ -2490,10 +2501,10 @@ TEST(ZipWrite, AnUnknownAesVersionOrStrengthIsUnsupported) {
   }
 }
 
-TEST(ZipWrite, PpmdInsideAesIsUnsupported) {
+TEST(ZipWrite, AMethodWithNoCodecInsideAesIsUnsupported) {
   // AES carries the real method in 0x9901. A method this library has no codec
   // for must refuse before the password is asked for - the same order as the
-  // ZipCrypto case. PPMd is that method; bzip2 is not (it is read and written).
+  // ZipCrypto case. 97, WavPack, is that method.
   Spec file;
   file.name = "hello.txt";
   file.data = "hello, archive\n";
@@ -2509,9 +2520,9 @@ TEST(ZipWrite, PpmdInsideAesIsUnsupported) {
   const size_t central_extra = central + 46u + le16(bytes, central + 28u);
   ASSERT_EQ(bytes[local_extra], 0x01u);
   ASSERT_EQ(bytes[central_extra], 0x01u);
-  bytes[local_extra + 9u] = (uint8_t)GARC_ZIP_METHOD_PPMD;
+  bytes[local_extra + 9u] = 97u;
   bytes[local_extra + 10u] = 0u;
-  bytes[central_extra + 9u] = (uint8_t)GARC_ZIP_METHOD_PPMD;
+  bytes[central_extra + 9u] = 97u;
   bytes[central_extra + 10u] = 0u;
 
   for (int with_password = 0; with_password < 2; ++with_password) {

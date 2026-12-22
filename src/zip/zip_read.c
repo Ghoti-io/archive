@@ -1020,9 +1020,47 @@ static const char * zip_codec_name(uint16_t method) {
       return "zstd";
     case GARC_ZIP_METHOD_XZ:
       return "xz";
+    case GARC_ZIP_METHOD_PPMD:
+      return "ppmd8";
     default:
       return NULL;
   }
+}
+
+/** Bytes in front of a method-98 member's stream. */
+#define ZIP_PPMD_HEADER_SIZE 2u
+
+/**
+ * A method-98 member's header (APPNOTE 5.10): the order less one in four bits,
+ * the memory in MiB less one in eight, and what to do when that is full in four.
+ *
+ * Whatever is wrong with it is a refusal of the member's data and never of the
+ * walk: nothing about where the member is depends on it.
+ *
+ * @param header The two bytes.
+ * @param cap ::GARC_Limits.max_ppmd_memory, 0 for none.
+ * @param out Filled in.
+ * @return ::GARC_OK; ::GARC_ERR_CORRUPT for an order of 1 or a restoration
+ *   method that does not exist; ::GARC_ERR_UNSUPPORTED for method 2 (freeze),
+ *   which 7-Zip does not read either; or ::GARC_ERR_LIMIT_PPMD_MEMORY.
+ */
+static GARC_Result zip_ppmd_header(const uint8_t header[ZIP_PPMD_HEADER_SIZE],
+    uint64_t cap, GARC_Member_Ppmd * out) {
+  const unsigned word = garc_zip_le16(header);
+  const unsigned restore = word >> 12;
+  out->order = (word & 15u) + 1u;
+  out->memory_size = (uint64_t)(((word >> 4) & 255u) + 1u) << 20;
+  out->cut_off = restore == 1u;
+  if (out->order < 2u || restore > 2u) {
+    return GARC_ERR_CORRUPT;
+  }
+  if (restore == 2u) {
+    return GARC_ERR_UNSUPPORTED;
+  }
+  if (cap && out->memory_size > cap) {
+    return GARC_ERR_LIMIT_PPMD_MEMORY;
+  }
+  return GARC_OK;
 }
 
 /**
@@ -1328,8 +1366,8 @@ GARC_Result garc_zip_skip(GARC_Archive * archive) {
  * a member the other refuses.
  *
  * An encrypted member is at least its framing long, a stored one's payload -
- * the compressed size less that framing - is its size, and an LZMA one's holds
- * method 14's nine-byte header. An AES member of a strength or version this
+ * the compressed size less that framing - is its size, and an LZMA or PPMd
+ * one's holds that method's header. An AES member of a strength or version this
  * library does not read is not checked: it is refused as unsupported, and that
  * refusal is not turned into a size check against the unadjusted payload.
  *
@@ -1383,6 +1421,10 @@ static GARC_Result zip_sizes_check(const GARC_Zip_State * zip,
     // A fact about the archive's sizes, as the framing is: checked here so a
     // short payload stops the walk for every caller, not only one who set a
     // password and reached the parse.
+    return GARC_ERR_CORRUPT;
+  }
+  if (checked && body == GARC_ZIP_METHOD_PPMD
+      && payload < (uint64_t)ZIP_PPMD_HEADER_SIZE) {
     return GARC_ERR_CORRUPT;
   }
   *out_payload = payload;
@@ -1814,13 +1856,35 @@ GARC_Result garc_zip_next(GARC_Archive * archive) {
         }
       }
     }
+    GARC_Member_Ppmd ppmd_keys;
+    const GARC_Member_Ppmd * ppmd = NULL;
+    if (body == GARC_ZIP_METHOD_PPMD) {
+      uint8_t header[ZIP_PPMD_HEADER_SIZE];
+      result = zip_read_exact(source, header, sizeof(header));
+      if (result == GARC_OK) {
+        result = zip_ppmd_header(
+            header, archive->limits.max_ppmd_memory, &ppmd_keys);
+      }
+      else if (result != GARC_ERR_CORRUPT) {
+        return result; // the stream failed rather than ended
+      }
+      if (zip->encryption != GARC_ZIP_ENCRYPTION_NONE
+          && (result == GARC_ERR_CORRUPT || result == GARC_ERR_UNSUPPORTED)) {
+        // As for LZMA: under a cipher a header that makes no sense is as
+        // likely the password.
+        result = GARC_ERR_PASSWORD_OR_CORRUPT;
+      }
+      archive->data_refusal = result;
+      ppmd = &ppmd_keys;
+      codec_length = payload - (uint64_t)ZIP_PPMD_HEADER_SIZE;
+    }
     if (archive->data_refusal == GARC_OK) {
       GARC_Member_Legacy legacy_keys;
       const GARC_Member_Legacy * legacy
           = zip_legacy_keys(body, zip->flags, size, &legacy_keys)
           ? &legacy_keys : NULL;
       result = garc_member_codec_create(archive->allocator, source, codec_name,
-          codec_length, size, lzma, legacy, &zip->codec);
+          codec_length, size, lzma, legacy, ppmd, &zip->codec);
       if (result != GARC_OK) {
         // A method compress does not have after all, or no memory. Either way the
         // member's metadata is still good, so this is a refusal on the *data*
@@ -2119,8 +2183,8 @@ GARC_Result garc_zip_raw_read(
 //   data is its target.
 // - **A member with a data descriptor has no sizes in its header.** Its end is
 //   where its codec says the compressed stream ends - deflate, deflate64, LZMA
-//   with an end marker, zstd - and the descriptor after it is read and checked
-//   against what was decoded. A stored member with a descriptor has no end that
+//   with an end marker, PPMd, zstd - and the descriptor after it is read and
+//   checked against what was decoded. A stored member with a descriptor has no end that
 //   anything marks, so its end is the first descriptor that fits the data before
 //   it (zs_read_scanned_member()). bzip2 and xz are asked for one stream
 //   (`bzip2.concat`, `xz.concat`), so the descriptor is not taken for a second.
@@ -2984,12 +3048,31 @@ GARC_Result garc_zip_stream_next(GARC_Archive * archive) {
         lzma = &lzma_keys;
         codec_length = compressed_size - sizeof(lzma_header);
       }
+      GARC_Member_Ppmd ppmd_keys;
+      const GARC_Member_Ppmd * ppmd = NULL;
+      if (zip->method == GARC_ZIP_METHOD_PPMD) {
+        uint8_t header[ZIP_PPMD_HEADER_SIZE];
+        if (compressed_size < sizeof(header)) {
+          return GARC_ERR_CORRUPT;
+        }
+        result = zs_read_exact(archive, header, sizeof(header));
+        if (result != GARC_OK) {
+          return result;
+        }
+        archive->data_refusal = zip_ppmd_header(
+            header, archive->limits.max_ppmd_memory, &ppmd_keys);
+        if (archive->data_refusal != GARC_OK) {
+          return garc_reader_account(archive); // listed, and skipped by size
+        }
+        ppmd = &ppmd_keys;
+        codec_length = compressed_size - sizeof(header);
+      }
       GARC_Member_Legacy legacy_keys;
       const GARC_Member_Legacy * legacy
           = zip_legacy_keys(zip->method, zip->flags, size, &legacy_keys)
           ? &legacy_keys : NULL;
       result = garc_member_codec_create(archive->allocator, zip->seq, codec_name,
-          codec_length, size, lzma, legacy, &zip->codec);
+          codec_length, size, lzma, legacy, ppmd, &zip->codec);
       if (result != GARC_OK) {
         return result;
       }
@@ -3048,6 +3131,23 @@ GARC_Result garc_zip_stream_next(GARC_Archive * archive) {
           || gcomp_options_set_uint64(zip->s_options, "lzma.dict_size",
                  garc_zip_le32(lzma_header + 5u))
               != GCOMP_OK;
+    }
+    if (zip->method == GARC_ZIP_METHOD_PPMD) {
+      // The end mark is what ends it, and every PPMd member has one.
+      uint8_t header[ZIP_PPMD_HEADER_SIZE];
+      GARC_Member_Ppmd ppmd;
+      result = zs_read_exact(archive, header, sizeof(header));
+      if (result != GARC_OK) {
+        return result;
+      }
+      archive->data_refusal = zip_ppmd_header(
+          header, archive->limits.max_ppmd_memory, &ppmd);
+      if (archive->data_refusal != GARC_OK) {
+        // Not decoded, so its end is never found.
+        zip->s_stuck = archive->data_refusal;
+        return garc_reader_account(archive);
+      }
+      failed |= garc_codec_ppmd_options(zip->s_options, &ppmd) != GARC_OK;
     }
     if (failed) {
       return GARC_ERR_OOM;

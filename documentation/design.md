@@ -634,8 +634,8 @@ read; see the 7z section). AES wraps the
 compressed bytes. `compress` is unchanged.
 
 That a member's *metadata* is readable and its *data* is not is an **ordinary
-state** in zip rather than a failure: an archive with one PPMd member is still an
-archive to walk. So the refusal lives on the read rather than on the walk, and
+state** in zip rather than a failure: an archive with one WavPack member is still
+an archive to walk. So the refusal lives on the read rather than on the walk, and
 `garc_read_member()` answers it before the size check - a zero-length member of an
 unreadable kind must not read as a successful end of data.
 
@@ -786,8 +786,20 @@ header declared for it. The filters take no `limits.*` keys and need none.
 opened, not when the header is parsed, so an archive containing a folder this
 library cannot decode can still be listed: the metadata is good and the data is
 not readable, which the zip reader already treats as an ordinary state
-(`data_refusal`). What is refused that way is PPMd and an unknown coder id; an
+(`data_refusal`). What is refused that way is an unknown coder id, and PPMd whose
+properties are out of range or that wants more memory than
+`GARC_Limits.max_ppmd_memory` (`GARC_ERR_LIMIT_PPMD_MEMORY`); an
 AES folder with no password set is `GARC_ERR_PASSWORD_REQUIRED` the same way.
+
+**PPMd's memory is capped, and nothing else's is.** A PPMd decoder needs a block
+of memory of exactly the size the encoder had - what the model forgets when it
+is full is part of the format - and takes it whole before the first byte. The
+size is a field, up to 4 GiB in a 7z and 256 MiB in a zip, and a 200-byte archive
+may say either. LZMA's dictionary is declared the same way, but its decoder grows
+as data arrives, so a lie costs nothing there. Hence `max_ppmd_memory`, 1 GiB
+unless set. In a zip the refusal is the same: the member's data, not the walk -
+except a member on a pipe whose sizes follow its data, where only decoding finds
+the end, so the walk stops with the status that says why.
 
 **A folder is built as a graph.** Each coder's inputs are packed streams or other
 coders' outputs, by the bind pairs; exactly one output is left unbound. The
@@ -966,9 +978,8 @@ and it is what the tests assert in both directions.
 
 **There is no bare `GARC_ERR_LIMIT`.** Each cap has a status of its own. One
 code for every cap cannot distinguish an absent cap from a defeated one, and
-cannot tell a test which cap fired — which is the failure the compress notes
-record as "absent cap and defeated cap return the same code". The cost is five
-constants where the convention has one. Each of their strings names which
+cannot tell a test which cap fired — so a cap that was missing would pass a
+test written for its neighbor. The cost is eight constants where one would do. Each of their strings names which
 limit, because a shared message would undo half of what the separate constants
 buy: a message is what a caller prints.
 
@@ -1497,8 +1508,8 @@ format - they are three implementations asked the same question, and in three
 images a disagreement would first have to be shown not to be the images' fault.
 
 **The fixtures are generated, not hand-built.** A corpus written by hand contains
-the shapes whoever wrote it thought of; `notes/` records a library that scored
-395/395 against its own corpus with eleven divergences outstanding. What is
+the shapes whoever wrote it thought of, and a perfect score against it says no more than
+that. What is
 committed is what GNU tar writes. The complement - headers no current writer
 emits, which is damage, a spelling decades out of use, and fields at their limits
 - is built in `tests/tar_builder.h` and labelled as hand-built wherever it is
@@ -1667,10 +1678,10 @@ is a predicate on the intent row, and libarchive *agrees* about every member we
 deflated. The skip applies only to the members we stored, which is a statement about
 libarchive rather than a hole in the gate.
 
-What it compares, and what it deliberately does not: twelve archives, the same member
-list encoded twelve ways (stored and deflate sizes disciplines, zip64, AES, bzip2,
-zstd, xz, LZMA, deflate64), are accepted by the references that can read them. Unzip, bsdtar and
-Python are not asked about AES, zstd or xz; Python is not asked about deflate64
+What it compares, and what it deliberately does not: thirteen archives, the same member
+list encoded thirteen ways (stored and deflate sizes disciplines, zip64, AES, bzip2,
+zstd, xz, PPMd, LZMA, deflate64), are accepted by the references that can read them. Unzip, bsdtar and
+Python are not asked about AES, zstd, xz or PPMd; Python is not asked about deflate64
 (it raises NotImplementedError) and bsdtar lists that archive but is not asked to
 re-write it (libarchive 3.7.4 cannot decode method 9). One member of the list,
 `far.bin`, repeats its first kilobyte 40,000 bytes later, beyond deflate's window:
