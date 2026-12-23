@@ -1593,10 +1593,11 @@ std::vector<uint8_t> descriptor_zip(GARC_Zip_Method method,
 /** An archive over bytes, through a stream that cannot seek or say its size. */
 class Piped {
 public:
-  explicit Piped(const std::vector<uint8_t> & bytes)
+  explicit Piped(const std::vector<uint8_t> & bytes,
+      const GARC_Limits * limits = nullptr)
       : bytes_(bytes), source_(bytes_.data(), bytes_.size(), false, false) {
     if (garc_stream_create_callback(source_.callbacks(), &stream_) == GARC_OK) {
-      open_result_ = garc_open(stream_, nullptr, &archive_);
+      open_result_ = garc_open(stream_, limits, &archive_);
     }
   }
   ~Piped() {
@@ -1657,6 +1658,71 @@ TEST(Zip, ItsOwnDescriptorArchivesReadBackFromAPipe) {
       EXPECT_EQ(member->size, file.second.size());
     }
     EXPECT_EQ(garc_next(piped.archive(), &member), GARC_END);
+  }
+}
+
+TEST(Zip, NoMemberLimitMeansNoneOnAPipeEither) {
+  // `compress` stops a decoder at 512 MiB unless it is told otherwise. A
+  // descriptor member on a pipe declares no size to use instead, so a limit of
+  // zero has to be passed on as "none" or it turns into that default.
+  constexpr size_t kChunk = size_t{1} << 20;
+  constexpr uint64_t kChunks = 513;
+  const std::vector<uint8_t> zeros(kChunk, 0);
+  GARC_Sink * sink = nullptr;
+  ASSERT_EQ(garc_sink_create_memory(&sink), GARC_OK);
+  GARC_Writer_Options options;
+  garc_writer_options_default(&options);
+  options.zip_method = GARC_ZIP_METHOD_ZSTD;
+  options.zip_sizes = GARC_ZIP_SIZES_DESCRIPTOR;
+  GARC_Writer * writer = nullptr;
+  ASSERT_EQ(
+      garc_writer_create(sink, GARC_FORMAT_ZIP, &options, &writer), GARC_OK);
+  GARC_Member added;
+  std::memset(&added, 0, sizeof(added));
+  added.name = "big";
+  added.name_length = 3;
+  added.type = GARC_MEMBER_FILE;
+  added.size = kChunks * kChunk;
+  ASSERT_EQ(garc_writer_add(writer, &added), GARC_OK);
+  for (uint64_t i = 0; i < kChunks; ++i) {
+    ASSERT_EQ(garc_writer_write(writer, zeros.data(), kChunk), GARC_OK);
+  }
+  ASSERT_EQ(garc_writer_finish(writer), GARC_OK);
+  const void * raw = nullptr;
+  size_t size = 0;
+  ASSERT_EQ(garc_sink_data(sink, &raw, &size), GARC_OK);
+  const uint8_t * first = static_cast<const uint8_t *>(raw);
+  const std::vector<uint8_t> bytes(first, first + size);
+  garc_writer_destroy(writer);
+  garc_sink_destroy(sink);
+
+  // The limit is in force when it is set, one byte short of the member.
+  std::vector<uint8_t> buffer(kChunk);
+  for (const uint64_t limit : {uint64_t{0}, kChunks * kChunk - 1u}) {
+    SCOPED_TRACE(limit);
+    GARC_Limits limits;
+    garc_limits_default(&limits);
+    limits.max_member_bytes = limit;
+    Piped piped(bytes, &limits);
+    ASSERT_EQ(piped.open_result(), GARC_OK);
+    const GARC_Member * member = nullptr;
+    ASSERT_EQ(garc_next(piped.archive(), &member), GARC_OK);
+    ASSERT_TRUE(member->size_unknown);
+    uint64_t total = 0;
+    size_t got = 0;
+    GARC_Result status = GARC_OK;
+    do {
+      status = garc_read_member(
+          piped.archive(), buffer.data(), buffer.size(), &got);
+      total += status == GARC_OK ? got : 0u;
+    } while (status == GARC_OK && got);
+    if (limit) {
+      EXPECT_EQ(status, GARC_ERR_LIMIT_MEMBER_BYTES);
+    }
+    else {
+      EXPECT_EQ(status, GARC_OK);
+      EXPECT_EQ(total, kChunks * kChunk);
+    }
   }
 }
 

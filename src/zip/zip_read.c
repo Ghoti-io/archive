@@ -3093,11 +3093,11 @@ GARC_Result garc_zip_stream_next(GARC_Archive * archive) {
       return GARC_ERR_OOM;
     }
     int failed = 0;
-    if (archive->limits.max_member_bytes) {
-      failed |= gcomp_options_set_uint64(zip->s_options,
-                    "limits.max_output_bytes", archive->limits.max_member_bytes)
-          != GCOMP_OK;
-    }
+    // Set even when it is zero, which means no limit here and to `compress`
+    // both. Left out, the decoder would stop at its own 512 MiB default.
+    failed |= gcomp_options_set_uint64(zip->s_options,
+                  "limits.max_output_bytes", archive->limits.max_member_bytes)
+        != GCOMP_OK;
     // One frame or stream: what follows it is the descriptor, not a second.
     if (zip->method == GARC_ZIP_METHOD_ZSTD) {
       failed |= gcomp_options_set_bool(zip->s_options, "zstd.concat", 0)

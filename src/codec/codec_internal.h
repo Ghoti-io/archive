@@ -125,13 +125,15 @@ typedef struct {
  * default of 512 MiB for the small members a bomb hides among, and *looser* for
  * the legitimate member that is bigger than 512 MiB, which the default would
  * refuse. Passing no options at all would therefore be wrong twice over. Zero
- * means no cap, which is only right for a member that declares nothing.
+ * sets no cap and so leaves that default, which is only right for a member that
+ * declares nothing: whatever its stream holds, none of it is wanted.
  *
  * @param allocator For the objects created here. NULL uses the default.
  * @param inner Where the compressed bytes come from.
  * @param method A `compress` method name, e.g. `"deflate"`.
  * @param compressed_length How many bytes of @p inner belong to this member.
- * @param max_output The declared uncompressed size, or 0 for no cap.
+ * @param max_output The declared uncompressed size, or 0 to leave the
+ *   decoder's own default.
  * @param lzma Raw LZMA parameters, or NULL when the method is not LZMA.
  *   When set, the decoder is given `lzma.raw` and the five keys the zip
  *   header would have carried. Not copied past this call: the options object
