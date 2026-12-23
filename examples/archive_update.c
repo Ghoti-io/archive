@@ -32,9 +32,9 @@
  * all of it worked. Until then, and if anything fails, the original is as it
  * was.
  *
- * `--in-place` appends to an uncompressed tar where it ends instead, which is
- * what `tar -r` does: fast for a large archive, not atomic, and refused for
- * every other format. With it `-d` is refused, because deleting is a rewrite.
+ * `--in-place` appends to the archive itself instead, for an uncompressed tar,
+ * a zip or a 7z: fast for a large archive, not atomic, and refused for every
+ * other format. With it `-d` is refused, because deleting is a rewrite.
  *
  * Usage: `archive_update ARCHIVE [--in-place] [-d NAME]... [-a NAME=TEXT]...`
  */

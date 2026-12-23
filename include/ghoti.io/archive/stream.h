@@ -26,15 +26,16 @@
  * Three things about this stream differ from its siblings in `model` and
  * `image`, and each is a decision rather than an omission.
  *
- * **There is no `garc_stream_create_file()`.** This library does not open,
- * create, or write a file, and phases A through E never will; the filesystem
- * layer is phase F, opt-in, in a header of its own. Every well-known archive
+ * **There is no `garc_stream_create_file()`.** Nothing behind this header
+ * opens, creates, or writes a file. The filesystem layer does, and it is
+ * opt-in, in a header of its own: `fs.h`, which `archive.h` does not include.
+ * Every well-known archive
  * vulnerability is a path vulnerability - zip-slip, a symlink whose target
  * escapes the extraction root, a hardlink doing the same with no target
  * string to inspect - and a library that hands the caller a name and a byte
  * range cannot commit one. A caller reading an archive from disk opens the
  * file and supplies a ::GARC_Stream_Callbacks, which is four lines and keeps
- * the property. See `notes/archive/PLAN.md` section 1.
+ * the property, or includes `fs.h` and calls ::garc_fs_open().
  *
  * **Offsets and sizes are `uint64_t`, not `size_t`.** A zip64 archive may be
  * larger than 4 GiB and declare a member that is, and `size_t` is 32 bits on
