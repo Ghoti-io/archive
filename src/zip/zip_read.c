@@ -3109,7 +3109,8 @@ GARC_Result garc_zip_stream_next(GARC_Archive * archive) {
     }
     if (zip->method == GARC_ZIP_METHOD_XZ) {
       failed |= gcomp_options_set_bool(zip->s_options, "xz.concat", 0)
-          != GCOMP_OK;
+              != GCOMP_OK
+          || garc_codec_any_dictionary(zip->s_options) != GARC_OK;
     }
     if (zip->method == GARC_ZIP_METHOD_LZMA) {
       uint8_t lzma_header[ZIP_LZMA_HEADER_SIZE];
@@ -3130,7 +3131,8 @@ GARC_Result garc_zip_stream_next(GARC_Archive * archive) {
           || gcomp_options_set_int64(zip->s_options, "lzma.pb", pb) != GCOMP_OK
           || gcomp_options_set_uint64(zip->s_options, "lzma.dict_size",
                  garc_zip_le32(lzma_header + 5u))
-              != GCOMP_OK;
+              != GCOMP_OK
+          || garc_codec_any_dictionary(zip->s_options) != GARC_OK;
     }
     if (zip->method == GARC_ZIP_METHOD_PPMD) {
       // The end mark is what ends it, and every PPMd member has one.

@@ -349,6 +349,15 @@ GARC_Result garc_stream_create_decompress_with_allocator(GARC_Stream * inner,
   return GARC_OK;
 }
 
+GARC_Result garc_codec_any_dictionary(gcomp_options_t * options) {
+  // The largest size four bytes can say, and the largest LZMA2's one can.
+  return gcomp_options_set_uint64(
+             options, "limits.max_window_bytes", UINT32_MAX)
+          == GCOMP_OK
+      ? GARC_OK
+      : GARC_ERR_OOM;
+}
+
 GARC_Result garc_codec_ppmd_options(
     gcomp_options_t * options, const GARC_Member_Ppmd * ppmd) {
   if (gcomp_options_set_uint64(options, "ppmd8.order", ppmd->order) != GCOMP_OK
@@ -416,7 +425,8 @@ GARC_Result garc_member_codec_create(const GARC_Allocator * allocator,
     return result;
   }
 
-  if (max_output || lzma || legacy || ppmd) {
+  const int xz = strcmp(method, "xz") == 0;
+  if (max_output || lzma || legacy || ppmd || xz) {
     // The arms below are `compress`'s allocator failing, not this library's,
     // so nothing here can provoke them - `make coverage` reports both as
     // unexecuted and they stay. A cap that silently failed to be set would leave
@@ -439,6 +449,10 @@ GARC_Result garc_member_codec_create(const GARC_Allocator * allocator,
       garc_member_codec_destroy(codec);
       return GARC_ERR_OOM;
     }
+  }
+  if ((lzma || xz) && garc_codec_any_dictionary(codec->options) != GARC_OK) {
+    garc_member_codec_destroy(codec);
+    return GARC_ERR_OOM;
   }
   if (lzma) {
     // Zip method 14 is raw LZMA. The header was consumed by the caller; these

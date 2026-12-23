@@ -817,8 +817,13 @@ of memory of exactly the size the encoder had - what the model forgets when it
 is full is part of the format - and takes it whole before the first byte. The
 size is a field, up to 4 GiB in a 7z and 256 MiB in a zip, and a 200-byte archive
 may say either. LZMA's dictionary is declared the same way, but its decoder grows
-as data arrives, so a lie costs nothing there. Hence `max_ppmd_memory`, 1 GiB
-unless set. In a zip the refusal is the same: the member's data, not the walk -
+as data arrives, so a lie costs nothing there. `compress` refuses a dictionary
+above 1.5 GiB by default, so the reader raises that to the 4 GiB the formats can
+say, which 7-Zip writes and reads. An archive that really unpacks that much is
+then decoded with as much memory as its dictionary. LZMA2's decoder is not told
+the size by the stream, so the reader passes on the one in the folder's
+properties; without it an 8 MiB dictionary was given 1.5 GiB to grow into.
+Hence `max_ppmd_memory`, 1 GiB unless set. In a zip the refusal is the same: the member's data, not the walk -
 except a member on a pipe whose sizes follow its data, where only decoding finds
 the end, so the walk stops with the status that says why.
 

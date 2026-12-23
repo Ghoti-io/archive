@@ -176,6 +176,18 @@ GARC_Stream * garc_member_codec_stream(GARC_Member_Codec * codec);
 void garc_member_codec_destroy(GARC_Member_Codec * codec);
 
 /**
+ * Let a decoder take any dictionary the LZMA formats can declare.
+ *
+ * `compress` refuses one above 1.5 GiB unless told otherwise. The decoder's
+ * window grows with what has been decoded, so a size that is only declared costs
+ * nothing, and refusing it refuses an archive 7-Zip reads.
+ *
+ * @param options The options of an `lzma` or `xz` decoder.
+ * @return ::GARC_OK or ::GARC_ERR_OOM.
+ */
+GARC_Result garc_codec_any_dictionary(gcomp_options_t * options);
+
+/**
  * Have a decompressing stream destroy the options it was made with.
  *
  * The decoder keeps the pointer it is given, so options made for one stream have

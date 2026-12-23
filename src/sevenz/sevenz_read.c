@@ -1031,7 +1031,29 @@ static GARC_Result wrap_lzma(const Coder * coder, const uint8_t * props,
           != GCOMP_OK) {
     return GARC_ERR_OOM;
   }
-  return GARC_OK;
+  return garc_codec_any_dictionary(o);
+}
+
+/**
+ * Options for LZMA2, whose one property byte is its dictionary's size.
+ *
+ * The stream does not repeat the size, so the decoder has to be told it. It
+ * keeps as much of what it has written as it is allowed to, and would otherwise
+ * grow to `compress`'s limit of 1.5 GiB for an archive that needs 8 MiB.
+ */
+static GARC_Result wrap_lzma2(
+    const Coder * coder, const uint8_t * props, gcomp_options_t * o) {
+  if (coder->props_len != 1u || props[0] > 40u) {
+    return GARC_ERR_CORRUPT;
+  }
+  // 4 KiB, 6 KiB, 8 KiB, 12 KiB, ... 3 GiB, and 40 for all of 32 bits.
+  const uint64_t dict = props[0] == 40u
+      ? UINT32_MAX
+      : (uint64_t)(2u | (props[0] & 1u)) << (props[0] / 2u + 11u);
+  return gcomp_options_set_uint64(o, "limits.max_window_bytes", dict)
+          == GCOMP_OK
+      ? GARC_OK
+      : GARC_ERR_OOM;
 }
 
 /**
@@ -1214,9 +1236,7 @@ static GARC_Result graph_simple(Graph * g, const Coder * coder, Sz_Kind kind,
       break;
     case SZM_LZMA2:
       method = "lzma2";
-      if (coder->props_len != 1u || props[0] > 40u) {
-        r = GARC_ERR_CORRUPT;
-      }
+      r = wrap_lzma2(coder, props, o);
       break;
     case SZM_BZIP2:
       method = "bzip2";

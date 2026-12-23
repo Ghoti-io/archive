@@ -994,6 +994,116 @@ void sweep_header(const std::vector<uint8_t> & whole) {
 
 }  // namespace
 
+namespace {
+
+/**
+ * 8000 bytes with no repeats in them, twice, as our writer packs them. The
+ * second half is matches 8000 bytes back, so that is the window it needs.
+ */
+std::string twice() {
+  std::string half;
+  uint32_t state = 1;
+  for (int i = 0; i < 8000; ++i) {
+    state = state * 1103515245u + 12345u;
+    half.push_back(static_cast<char>(state >> 16));
+  }
+  return half + half;
+}
+
+/** A 7z of twice(), its one coder record @p from edited to @p to. */
+std::vector<uint8_t> with_coder(GARC_SevenZ_Method method,
+    const std::string & from, const std::string & to) {
+  std::vector<uint8_t> bytes;
+  GARC_Sink * sink = nullptr;
+  EXPECT_EQ(garc_sink_create_memory(&sink), GARC_OK);
+  GARC_Writer_Options options;
+  garc_writer_options_default(&options);
+  options.sevenz_method = method;
+  GARC_Writer * writer = nullptr;
+  EXPECT_EQ(garc_writer_create(sink, GARC_FORMAT_SEVENZ, &options, &writer), GARC_OK);
+  const std::string data = twice();
+  GARC_Member member{};
+  member.name = "f";
+  member.name_length = 1;
+  member.type = GARC_MEMBER_FILE;
+  member.size = data.size();
+  EXPECT_EQ(garc_writer_add(writer, &member), GARC_OK);
+  EXPECT_EQ(garc_writer_write(writer, data.data(), data.size()), GARC_OK);
+  EXPECT_EQ(garc_writer_finish(writer), GARC_OK);
+  const void * raw = nullptr;
+  size_t size = 0;
+  EXPECT_EQ(garc_sink_data(sink, &raw, &size), GARC_OK);
+  std::string text(static_cast<const char *>(raw), size);
+  garc_writer_destroy(writer);
+  garc_sink_destroy(sink);
+  // The header is at the end, so the last match is the coder's record.
+  const size_t at = text.rfind(from);
+  EXPECT_NE(at, std::string::npos);
+  EXPECT_EQ(from.size(), to.size());
+  if (at != std::string::npos) {
+    text.replace(at, to.size(), to);
+  }
+  return refix(std::vector<uint8_t>(text.begin(), text.end()));
+}
+
+/**
+ * The bytes of an archive's one member, and the first status that was not
+ * success: from its data, or from the walk when the folder was refused.
+ */
+Seen only_member(const std::vector<uint8_t> & bytes) {
+  Opened opened(bytes);
+  EXPECT_EQ(opened.open_result(), GARC_OK);
+  std::map<std::string, Seen> seen;
+  const GARC_Result result = walk(opened.archive(), &seen);
+  if (seen.empty()) {
+    Seen none;
+    none.status = result;
+    return none;
+  }
+  Seen member = seen["f"];
+  if (member.status == GARC_OK && result != GARC_END) {
+    member.status = result;
+  }
+  return member;
+}
+
+} // namespace
+
+TEST(SevenZDictionary, AnyLzmaDictionaryTheFormatCanDeclareIsRead) {
+  // 7-Zip writes dictionaries up to 4 GiB; `compress` stops at 1.5 by default.
+  const std::string record("\x23\x03\x01\x01\x05\x5D", 6);
+  const std::string written = record + std::string("\x00\x00\x80\x00", 4);
+  for (const std::string & size : {std::string("\x00\x00\x80\x00", 4),
+           std::string("\x01\x00\x00\x60", 4), std::string(4, '\xFF')}) {
+    const Seen seen
+        = only_member(with_coder(GARC_SEVENZ_LZMA, written, record + size));
+    EXPECT_EQ(seen.status, GARC_OK);
+    EXPECT_EQ(seen.data, twice());
+  }
+}
+
+TEST(SevenZDictionary, Lzma2IsHeldToTheDictionaryItDeclares) {
+  // Property 22 is the 8 MiB we write, 2 is 8 KiB, 1 is 6 KiB, 40 is 4 GiB.
+  // What reaches back 8000 bytes in a 6 KiB window is damage, and reading it
+  // would mean the decoder kept more than the archive asked it to.
+  const std::string record("\x21\x21\x01", 3);
+  const std::string written = record + '\x16';
+  for (const char property : {'\x16', '\x02', '\x28'}) {
+    SCOPED_TRACE(static_cast<int>(property));
+    const Seen seen = only_member(
+        with_coder(GARC_SEVENZ_LZMA2, written, record + property));
+    EXPECT_EQ(seen.status, GARC_OK);
+    EXPECT_EQ(seen.data, twice());
+  }
+  for (const char property : {'\x00', '\x01', '\x29'}) {
+    SCOPED_TRACE(static_cast<int>(property));
+    EXPECT_EQ(only_member(with_coder(
+                              GARC_SEVENZ_LZMA2, written, record + property))
+                  .status,
+        GARC_ERR_CORRUPT);
+  }
+}
+
 TEST(SevenZSweep, EveryByteOfAPlainHeaderEditedIsAnswered) {
   sweep_header(fixture("plainhdr.7z"));
   sweep_header(fixture("symlink.7z"));

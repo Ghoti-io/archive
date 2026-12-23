@@ -1726,6 +1726,64 @@ TEST(Zip, NoMemberLimitMeansNoneOnAPipeEither) {
   }
 }
 
+TEST(Zip, ADictionaryOfFourGibibytesIsReadBothWays) {
+  // `compress` refuses one above 1.5 GiB unless told otherwise. Nothing between
+  // the local header and the data's end is covered by a zip checksum, so the
+  // declared size can be edited in place.
+  const std::string data = patterned(70000, 7);
+  for (GARC_Zip_Method method : {GARC_ZIP_METHOD_LZMA, GARC_ZIP_METHOD_XZ}) {
+    SCOPED_TRACE(garc_zip_method_string(method));
+    const std::vector<uint8_t> made = descriptor_zip(method, {{"f", data}});
+    std::string text(made.begin(), made.end());
+    if (method == GARC_ZIP_METHOD_LZMA) {
+      const size_t at
+          = text.find(std::string("\x05\x00\x5D\x00\x00\x80\x00", 7));
+      ASSERT_NE(at, std::string::npos);
+      text.replace(at + 3, 4, 4, '\xFF');
+    }
+    else {
+      // The block header after the 12-byte stream header: its size, flags, then
+      // LZMA2's id, one property byte, and a CRC-32 over all of it.
+      const size_t stream = text.find(std::string("\xFD" "7zXZ\x00", 6));
+      ASSERT_NE(stream, std::string::npos);
+      const size_t block = stream + 12;
+      const size_t length = (static_cast<uint8_t>(text[block]) + 1u) * 4u - 4u;
+      const size_t filter = text.find(std::string("\x21\x01\x16", 3), block);
+      ASSERT_LT(filter, block + length);
+      text[filter + 2] = '\x28';
+      const uint32_t crc = gcomp_crc32_finalize(
+          gcomp_crc32_update(GCOMP_CRC32_INIT,
+              reinterpret_cast<const uint8_t *>(text.data()) + block, length));
+      for (size_t i = 0; i < 4; ++i) {
+        text[block + length + i] = static_cast<char>(crc >> (8 * i));
+      }
+    }
+    const std::vector<uint8_t> bytes(text.begin(), text.end());
+    // From a pipe, where only the decoder finds the end, and seekably, where
+    // the directory gives the sizes: the two set the decoder up separately.
+    const GARC_Member * member = nullptr;
+    GARC_Result status = GARC_ERR_INTERNAL;
+    Piped piped(bytes);
+    ASSERT_EQ(piped.open_result(), GARC_OK);
+    ASSERT_EQ(garc_next(piped.archive(), &member), GARC_OK);
+    ASSERT_TRUE(member->size_unknown);
+    EXPECT_EQ(read_checked(piped.archive(), &status), data);
+    EXPECT_EQ(status, GARC_OK);
+
+    BufferSource source(bytes.data(), bytes.size(), true, true);
+    GARC_Stream * stream = nullptr;
+    GARC_Archive * archive = nullptr;
+    ASSERT_EQ(garc_stream_create_callback(source.callbacks(), &stream), GARC_OK);
+    ASSERT_EQ(garc_open(stream, nullptr, &archive), GARC_OK);
+    ASSERT_EQ(garc_next(archive, &member), GARC_OK);
+    ASSERT_FALSE(member->size_unknown);
+    EXPECT_EQ(read_checked(archive, &status), data);
+    EXPECT_EQ(status, GARC_OK);
+    garc_close(archive);
+    garc_stream_destroy(stream);
+  }
+}
+
 TEST(Zip, SkippingADescriptorMemberOnAPipeStillReachesTheNext) {
   // garc_next() without reading has to decode the member to find its end.
   const std::vector<std::pair<std::string, std::string>> files = {
