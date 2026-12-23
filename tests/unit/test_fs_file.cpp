@@ -526,6 +526,109 @@ TEST_F(FsFile, OpenPassesLimitsAndCodecOptionsThrough) {
   gcomp_options_destroy(options);
 }
 
+/** Read the whole archive at @p path; @p total counts its members' bytes. */
+GARC_Result read_through(const std::string & path, const GARC_Limits * limits,
+    gcomp_options_t * options, uint64_t * total) {
+  *total = 0;
+  GARC_Archive * archive = nullptr;
+  GARC_Result result = garc_fs_open(path.c_str(), limits, options, 0, &archive);
+  if (result != GARC_OK) {
+    return result;
+  }
+  std::vector<char> buffer(size_t{1} << 20);
+  const GARC_Member * member = nullptr;
+  while ((result = garc_next(archive, &member)) == GARC_OK) {
+    size_t got = 0;
+    while ((result = garc_read_member(
+                archive, buffer.data(), buffer.size(), &got))
+            == GARC_OK
+        && got) {
+      *total += got;
+    }
+    if (result != GARC_OK) {
+      break;
+    }
+  }
+  garc_close(archive);
+  return result;
+}
+
+TEST_F(FsFile, ACompressedTarIsCappedByTheArchivesOwnTotal) {
+  // One member just over the 512 MiB `compress` stops a decoder at by default.
+  constexpr size_t kChunk = size_t{1} << 20;
+  constexpr uint64_t kSize = 513u * uint64_t{kChunk};
+  const std::string path = at("big.tar.zst");
+  const std::string zeros(kChunk, '\0');
+  GARC_Sink * sink = nullptr;
+  ASSERT_EQ(GARC_OK, garc_fs_sink_create(path.c_str(), "zstd", nullptr,
+                         GARC_FS_NO_SYNC, &sink));
+  GARC_Writer * writer = nullptr;
+  ASSERT_EQ(GARC_OK, garc_writer_create(sink, GARC_FORMAT_TAR, nullptr, &writer));
+  GARC_Member member = file_member({"big", ""});
+  member.name = "big";
+  member.name_length = 3;
+  member.size = kSize;
+  ASSERT_EQ(GARC_OK, garc_writer_add(writer, &member));
+  for (uint64_t done = 0; done < kSize; done += kChunk) {
+    ASSERT_EQ(GARC_OK, garc_writer_write(writer, zeros.data(), kChunk));
+  }
+  ASSERT_EQ(GARC_OK, garc_writer_finish(writer));
+  garc_writer_destroy(writer);
+  ASSERT_EQ(GARC_OK, garc_sink_finish(sink));
+  garc_sink_destroy(sink);
+
+  uint64_t total = 0;
+  EXPECT_EQ(GARC_END, read_through(path, nullptr, nullptr, &total));
+  EXPECT_EQ(kSize, total);
+
+  // No total limit is no cap; options that set none are used and left alone.
+  GARC_Limits limits;
+  garc_limits_default(&limits);
+  limits.max_total_bytes = 0;
+  gcomp_options_t * options = nullptr;
+  ASSERT_EQ(GCOMP_OK, gcomp_options_create(&options));
+  ASSERT_EQ(GCOMP_OK, gcomp_options_set_bool(options, "zstd.concat", 1));
+  EXPECT_EQ(GARC_END, read_through(path, &limits, options, &total));
+  EXPECT_EQ(kSize, total);
+  uint64_t cap = 0;
+  EXPECT_NE(GCOMP_OK,
+      gcomp_options_get_uint64(options, "limits.max_output_bytes", &cap));
+
+  // The total is what caps the stream: the member fits it exactly, and the tar
+  // header in front of the member is what goes over.
+  limits.max_total_bytes = kSize;
+  EXPECT_EQ(GARC_ERR_LIMIT_CODEC_BYTES,
+      read_through(path, &limits, nullptr, &total));
+
+  // A cap the caller sets is the one used, and one of the wrong type is refused.
+  ASSERT_EQ(GCOMP_OK,
+      gcomp_options_set_uint64(options, "limits.max_output_bytes", kChunk));
+  EXPECT_EQ(GARC_ERR_LIMIT_CODEC_BYTES,
+      read_through(path, nullptr, options, &total));
+  gcomp_options_destroy(options);
+  options = nullptr;
+  ASSERT_EQ(GCOMP_OK, gcomp_options_create(&options));
+  ASSERT_EQ(GCOMP_OK,
+      gcomp_options_set_int64(options, "limits.max_output_bytes", 1));
+  EXPECT_EQ(GARC_ERR_INVALID, read_through(path, nullptr, options, &total));
+  gcomp_options_destroy(options);
+}
+
+TEST_F(FsFile, ASmallTotalStillOpensACompressedTar) {
+  // The decoder counts headers and padding, which a small total is not about.
+  write_file(at("s.tar.gz"), compressed(tar_bytes(sample()), "gzip"));
+  uint64_t bytes = 0;
+  for (const Entry & entry : sample()) {
+    bytes += entry.second.size();
+  }
+  GARC_Limits limits;
+  garc_limits_default(&limits);
+  limits.max_total_bytes = bytes;
+  uint64_t total = 0;
+  EXPECT_EQ(GARC_END, read_through(at("s.tar.gz"), &limits, nullptr, &total));
+  EXPECT_EQ(bytes, total);
+}
+
 TEST_F(FsFile, FsFlagsDoNotLeakBetweenCalls) {
   // One bit space, and each call accepts only its own bits.
   write_file(at("t.tar"), tar_bytes(sample()));

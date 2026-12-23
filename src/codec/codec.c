@@ -124,6 +124,9 @@ typedef struct {
    * caller deserves the status that described the bytes.
    */
   GARC_Result failed;
+  /** Options that live as long as the decoder, or NULL; see
+   *  ::garc_codec_stream_own_options(). */
+  gcomp_options_t * options;
 } Codec_Stream;
 
 /**
@@ -260,9 +263,15 @@ static void codec_stream_destroy(GARC_Stream * stream) {
   // and is cleared by nothing, so a guard here could never run.
   Codec_Stream * state = (Codec_Stream *)stream->cb.ctx;
   gcomp_decoder_destroy(state->decoder);
+  gcomp_options_destroy(state->options);
   // The inner stream is borrowed and is not touched.
   gcu_allocator_free(state->allocator, state->staged);
   gcu_allocator_free(state->allocator, state);
+}
+
+void garc_codec_stream_own_options(
+    GARC_Stream * stream, gcomp_options_t * options) {
+  ((Codec_Stream *)stream->cb.ctx)->options = options;
 }
 
 void garc_codec_stream_stop_at_end(GARC_Stream * stream) {

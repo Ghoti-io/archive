@@ -210,6 +210,15 @@ enforce: each member decodes within its own expansion-ratio limit, and it is
 the *count* of members that multiplies. compress's `limits.max_memory_bytes`
 and ratio refusal compose underneath it and cover the per-member half already.
 
+It is also the cap on what `garc_fs_open()` will decompress. `compress` stops a
+decoder at 512 MiB unless told otherwise, and by the rule above that is a defect
+in a default: the source of a large program is bigger. So where the caller's
+options set no cap, the archive's total limit is passed down, and zero passes
+down as no cap. A total below 512 MiB leaves 512 MiB, because the decoder counts
+headers and padding too, and those are not what a small total was asked to
+refuse. `garc_stream_create_decompress()` takes no archive limits and keeps
+`compress`'s default.
+
 There is deliberately no `max_nesting`. Descending into an archive inside an
 archive is something this library does not do — a member is bytes, and whether
 those bytes are themselves an archive is the caller's question — so a field for

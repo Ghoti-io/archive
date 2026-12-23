@@ -103,7 +103,8 @@ typedef enum {
    * The only one of these that is not a ::GARC_Limits field, because the cap is
    * not this library's: `compress`'s decoder options carry a maximum output size
    * (512 MiB by default, so a decompression bomb is refused whether or not the
-   * caller thought about it), and this is what that refusal arrives as. Kept
+   * caller thought about it; ::garc_fs_open() sets a larger one from
+   * ::GARC_Limits.max_total_bytes), and this is what that refusal arrives as. Kept
    * distinct from ::GARC_ERR_LIMIT_TOTAL_BYTES because the two name different
    * caps in different libraries, and a caller raising the wrong one would get
    * the same failure again.

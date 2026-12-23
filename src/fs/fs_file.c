@@ -29,6 +29,7 @@
 #include <ghoti.io/archive/fs.h>
 
 #include <ghoti.io/compress/compress.h>
+#include <ghoti.io/compress/limits.h>
 #include <ghoti.io/cutil/allocator.h>
 #include <ghoti.io/cutil/file.h>
 #include <ghoti.io/cutil/path.h>
@@ -38,6 +39,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "codec/codec_internal.h"
 #include "fs/fs_internal.h"
 #include "reader/reader_internal.h"
 #include "sink/sink_internal.h"
@@ -848,6 +850,69 @@ static GARC_Result fs_open_source(const char * path,
   return result;
 }
 
+/** The `compress` option that caps what a decoder writes. */
+#define FS_OUTPUT_CAP "limits.max_output_bytes"
+
+/**
+ * Whether the caller set the output cap, as any type.
+ *
+ * One set with the wrong type counts, so that the decoder refuses it as it
+ * would without us, rather than having it silently replaced.
+ */
+static bool fs_output_cap_is_set(const gcomp_options_t * options) {
+  uint64_t u = 0;
+  int64_t i = 0;
+  int b = 0;
+  const char * s = NULL;
+  return options
+      && (gcomp_options_get_uint64(options, FS_OUTPUT_CAP, &u) == GCOMP_OK
+          || gcomp_options_get_int64(options, FS_OUTPUT_CAP, &i) == GCOMP_OK
+          || gcomp_options_get_bool(options, FS_OUTPUT_CAP, &b) == GCOMP_OK
+          || gcomp_options_get_string(options, FS_OUTPUT_CAP, &s) == GCOMP_OK);
+}
+
+/**
+ * The options to decompress an archive with: the caller's, and an output cap
+ * taken from @p limits where they set none.
+ *
+ * `compress` stops a decoder at 512 MiB by default, which ordinary source
+ * archives are larger than. This library has a limit of its own for the whole
+ * of an archive, so that is the one used. Never less than `compress`'s, though:
+ * a compressed tar is its members and also their headers and padding, and a
+ * caller who allows a small total has not asked for those to be refused.
+ *
+ * @param out_options Receives what to pass to the decoder.
+ * @param out_owned Receives the same object when it was made here, for the
+ *   caller to free after the decoder, or NULL when it is the caller's own.
+ */
+static GARC_Result fs_decoder_options(const GARC_Limits * limits,
+    gcomp_options_t * options, gcomp_options_t ** out_options,
+    gcomp_options_t ** out_owned) {
+  *out_options = options;
+  *out_owned = NULL;
+  if (fs_output_cap_is_set(options)) {
+    return GARC_OK;
+  }
+  uint64_t cap = limits ? limits->max_total_bytes : GARC_DEFAULT_MAX_TOTAL_BYTES;
+  if (cap && cap < GCOMP_DEFAULT_MAX_OUTPUT_BYTES) {
+    cap = GCOMP_DEFAULT_MAX_OUTPUT_BYTES;
+  }
+  gcomp_options_t * made = NULL;
+  // A copy, because the caller's object is theirs and may be in use elsewhere.
+  if ((options ? gcomp_options_clone(options, &made)
+               : gcomp_options_create(&made))
+      != GCOMP_OK) {
+    return GARC_ERR_OOM;
+  }
+  if (gcomp_options_set_uint64(made, FS_OUTPUT_CAP, cap) != GCOMP_OK) {
+    gcomp_options_destroy(made);
+    return GARC_ERR_OOM;
+  }
+  *out_options = made;
+  *out_owned = made;
+  return GARC_OK;
+}
+
 GARC_Result garc_fs_open_detecting(const char * path,
     const GARC_Limits * limits, gcomp_options_t * options, uint32_t flags,
     const GARC_Allocator * allocator, GARC_Archive ** out_archive,
@@ -880,13 +945,21 @@ GARC_Result garc_fs_open_detecting(const char * path,
     return GARC_ERR_FORMAT;
   }
 
-  GARC_Stream * decoded = NULL;
-  result = garc_stream_create_decompress_with_allocator(
-      file, method, options, allocator, &decoded);
+  gcomp_options_t * owned = NULL;
+  result = fs_decoder_options(limits, options, &options, &owned);
   if (result != GARC_OK) {
     garc_stream_destroy(file);
     return result;
   }
+  GARC_Stream * decoded = NULL;
+  result = garc_stream_create_decompress_with_allocator(
+      file, method, options, allocator, &decoded);
+  if (result != GARC_OK) {
+    gcomp_options_destroy(owned);
+    garc_stream_destroy(file);
+    return result;
+  }
+  garc_codec_stream_own_options(decoded, owned);
   result = garc_open_with_allocator(decoded, limits, allocator, &archive);
   if (result != GARC_OK) {
     garc_stream_destroy(decoded);

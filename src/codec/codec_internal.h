@@ -176,6 +176,18 @@ GARC_Stream * garc_member_codec_stream(GARC_Member_Codec * codec);
 void garc_member_codec_destroy(GARC_Member_Codec * codec);
 
 /**
+ * Have a decompressing stream destroy the options it was made with.
+ *
+ * The decoder keeps the pointer it is given, so options made for one stream have
+ * to outlive it and nobody else is left to free them.
+ *
+ * @param stream A stream from ::garc_stream_create_decompress().
+ * @param options What it was created with, owned by it from here on, or NULL.
+ */
+void garc_codec_stream_own_options(
+    GARC_Stream * stream, gcomp_options_t * options);
+
+/**
  * Make a decompressing stream stop at the end of its codec stream.
  *
  * Without this, bytes after a complete codec stream are ::GARC_ERR_CORRUPT,

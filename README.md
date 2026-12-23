@@ -193,10 +193,10 @@ changing an archive that already exists.
   A member and its name last only until the next `garc_next()`.
 - **Read a file to the end to know it is good.** That is when ZIP and 7z
   checksums are checked. A tar file has no checksum for its contents.
-- **There are size limits, and you can change them.** A compressed tar file may
-  hold 512 MiB once unpacked, unless you pass larger
-  [Compress](https://github.com/Ghoti-io/compress) options to `garc_fs_open()`.
-  `garc_limits_default()` shows the others.
+- **There are size limits, and you can change them.** The files in one archive
+  may add up to 256 GiB unpacked. Lower that for archives you do not trust: a
+  tiny file can unpack to an enormous one. Start from `garc_limits_default()`,
+  which sets every limit, and pass the result to `garc_fs_open()`.
 - **Dates are kept, owners are not.** `garc_fs_pack()` stores each file's
   modification time and `garc_fs_extract()` sets it again, unless you pass
   `GARC_FS_NO_TIMES`. Neither carries owners. To store one, add the file

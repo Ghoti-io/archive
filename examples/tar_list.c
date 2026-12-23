@@ -39,8 +39,8 @@
  * is for, and an example that skipped it would be teaching the wrong lesson.
  *
  * **Limits are on by default.** NULL limits are bounded on every field, and
- * NULL codec options cap a decompressed stream at 512 MiB, so a hostile archive
- * cannot make this program ask for a petabyte.
+ * NULL codec options cap a decompressed stream at the same total, 256 GiB, so a
+ * hostile archive cannot make this program ask for a petabyte.
  *
  * Usage: `tar_list [--name-hint] <path>`
  */

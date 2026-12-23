@@ -491,9 +491,10 @@ GARC_API GARC_Result garc_fs_sink_create_volumes_with_allocator(const char * pat
  *
  * @param path The file. UTF-8. Not NULL.
  * @param limits Caps on the archive, or NULL for the defaults.
- * @param options `compress` options for a decoder, or NULL. Its defaults cap the
- *   decompressed bytes at 512 MiB, and a larger compressed archive needs a
- *   higher cap here; reaching it is ::GARC_ERR_LIMIT_CODEC_BYTES.
+ * @param options `compress` options for a decoder, or NULL. Not changed. Unless
+ *   they set `limits.max_output_bytes`, the decompressed bytes are capped at
+ *   @p limits' `max_total_bytes` (256 GiB by default, and zero is no cap), or at
+ *   512 MiB if that is more. Reaching the cap is ::GARC_ERR_LIMIT_CODEC_BYTES.
  * @param flags Zero or ::GARC_FS_NAME_HINT. Any other bit is
  *   ::GARC_ERR_INVALID.
  * @param out_archive Receives the archive on success.
