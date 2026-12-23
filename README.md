@@ -197,9 +197,10 @@ changing an archive that already exists.
   hold 512 MiB once unpacked, unless you pass larger
   [Compress](https://github.com/Ghoti-io/compress) options to `garc_fs_open()`.
   `garc_limits_default()` shows the others.
-- **Dates are not carried across by the directory functions.** `garc_fs_pack()`
-  stores no modification times or owners, and `garc_fs_extract()` sets none. To
-  store a time, add the file yourself with `garc_writer_add()`.
+- **Dates are kept, owners are not.** `garc_fs_pack()` stores each file's
+  modification time and `garc_fs_extract()` sets it again, unless you pass
+  `GARC_FS_NO_TIMES`. Neither carries owners. To store one, add the file
+  yourself with `garc_writer_add()`.
 - **ZIP files are not compressed unless you ask.** Set `zip_method` to
   `GARC_ZIP_METHOD_DEFLATE` for a file that opens everywhere.
 - **Some formats need to move around in the file.** You can read a tar or a ZIP

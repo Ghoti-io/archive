@@ -59,6 +59,10 @@
  * the archive mode with setuid, setgid and sticky cleared; there is no flag
  * that keeps those bits. On Windows the mode is not applied.
  *
+ * **Modification times are carried both ways**, to the precision the format
+ * and the filesystem keep, unless ::GARC_FS_NO_TIMES is set. Owners are not:
+ * a pack stores none and an extract sets none.
+ *
  * **On Windows, some portability findings are not portability questions**, and
  * ::GARC_FS_ALLOW_PORTABLE_NAMES does not allow them: a reserved device name
  * (`CON` would write the member to the console), a component ending in a dot
@@ -175,6 +179,15 @@ extern "C" {
  * For ::garc_fs_update_begin(). See there for what it gives up.
  */
 #define GARC_FS_IN_PLACE ((uint32_t)1u << 4)
+
+/**
+ * @brief Leave modification times out.
+ *
+ * For ::garc_fs_pack(), which then gives the writer ::GARC_TIME_NONE for every
+ * member, and for ::garc_fs_extract(), which then leaves what it creates dated
+ * when it was created, as `tar -m` does.
+ */
+#define GARC_FS_NO_TIMES ((uint32_t)1u << 5)
 
 /**
  * @brief An archive file being changed: deleted from, added to, renamed in.
@@ -521,10 +534,21 @@ GARC_API GARC_Result garc_fs_open_with_allocator(const char * path,
  * each 4 KiB block of zeros, aligned to the file's offsets, is sought over
  * rather than written. The bytes are the same either way.
  *
+ * Each file, directory and symbolic link is given its member's modification
+ * time, if it has one. Directories get theirs when the walk ends, however it
+ * ends, because creating a file in a directory changes its time. A directory
+ * no member names, and @p root itself, keep the time they have. A zip whose
+ * only time is the MS-DOS field is read as UTC (::GARC_TIME_ZIP_DOS), so its
+ * files are off by the zone it was made in. A time is not a reason to stop: one
+ * beyond what 64 bits of nanoseconds hold (before 1677 or after 2262), one
+ * the filesystem refuses this user, and a symbolic link's where links have
+ * none to set, are passed over.
+ *
  * @param archive The archive to read. Not NULL.
  * @param root The directory to write into. Not NULL.
- * @param flags Zero, or a combination of ::GARC_FS_ALLOW_LINKS and
- *   ::GARC_FS_ALLOW_PORTABLE_NAMES. Any other bit is ::GARC_ERR_INVALID.
+ * @param flags Zero, or a combination of ::GARC_FS_ALLOW_LINKS,
+ *   ::GARC_FS_ALLOW_PORTABLE_NAMES and ::GARC_FS_NO_TIMES. Any other bit is
+ *   ::GARC_ERR_INVALID.
  * @return ::GARC_OK, ::GARC_ERR_REFUSED, ::GARC_ERR_INVALID, ::GARC_ERR_OOM,
  *   ::GARC_ERR_NOT_FOUND when @p root does not exist, ::GARC_ERR_ACCESS,
  *   ::GARC_ERR_IO, or whatever failure ::garc_next() or ::garc_read_member()
@@ -552,9 +576,17 @@ GARC_API GARC_Result garc_fs_extract(GARC_Archive * archive, const char * root,
  * bind mount of one of its ancestors), is ::GARC_ERR_REFUSED: each level holds
  * a directory open while the next is read.
  *
+ * Every member carries its modification time. A pax tar (the default) keeps
+ * the nanoseconds, in an extended header per member; 7z keeps 100 ns; the
+ * rest keep whole seconds, rounded down. A time the format cannot hold - one
+ * before 1970 in ar or cpio, or in a tar told to be plain ustar - is the
+ * writer's refusal, and ::GARC_FS_NO_TIMES is the way past it. Owners are not
+ * stored.
+ *
  * @param writer The writer to add members to. Not NULL.
  * @param root The directory to read. Not NULL. It must already exist.
- * @param flags As ::garc_fs_extract(). The link and portability flags do not
+ * @param flags As ::garc_fs_extract(). ::GARC_FS_NO_TIMES leaves the times
+ *   out. The link and portability flags do not
  *   change what a pack stores: a symlink is always a symlink. Unknown bits
  *   are still ::GARC_ERR_INVALID.
  * @return ::GARC_OK, ::GARC_ERR_REFUSED, ::GARC_ERR_INVALID, ::GARC_ERR_OOM,

@@ -45,7 +45,7 @@
 
 /** Every flag ::garc_fs_extract() accepts; any other bit is refused. */
 #define GARC_FS_FLAGS_KNOWN                                                \
-  (GARC_FS_ALLOW_LINKS | GARC_FS_ALLOW_PORTABLE_NAMES)
+  (GARC_FS_ALLOW_LINKS | GARC_FS_ALLOW_PORTABLE_NAMES | GARC_FS_NO_TIMES)
 
 /** A growable list of canonical paths. */
 typedef struct FsPaths {
@@ -54,12 +54,21 @@ typedef struct FsPaths {
   size_t capacity; ///< How many @ref items has room for.
 } FsPaths;
 
+/** A directory whose modification time waits for the end of the walk. */
+typedef struct FsDated {
+  char * path;       ///< Its canonical path, owned.
+  int64_t mtime_ns;  ///< Nanoseconds since the epoch.
+} FsDated;
+
 /** What one extraction remembers, so a later member cannot reach past an earlier one. */
 typedef struct FsExtract {
   char * root;      ///< The canonical destination root.
   uint32_t flags;   ///< The caller's GARC_FS_ flags.
   FsPaths claimed;  ///< Every path a member of this archive has named.
   FsPaths made;     ///< Every path this call created, which links may be followed into.
+  FsDated * dated;  ///< The directories to date once nothing more goes in them.
+  size_t dated_count;    ///< How many are in use.
+  size_t dated_capacity; ///< How many @ref dated has room for.
 } FsExtract;
 
 static void fs_free(char * path) {
@@ -634,6 +643,94 @@ static GARC_Result fs_apply_mode(const char * path, const GARC_Member * member) 
   return garc_fs_from_file(result);
 }
 
+/**
+ * A member's time as the filesystem layer counts it.
+ *
+ * @return Nonzero when there is one to set: the caller wants times, the member
+ *   has one, and it fits.
+ */
+static int fs_member_time(
+    const GARC_Member * member, uint32_t flags, int64_t * out_ns) {
+  const int64_t billion = 1000000000;
+  int64_t seconds = member->mtime_seconds;
+  int64_t fraction = (int64_t)member->mtime_nanoseconds;
+  if ((flags & GARC_FS_NO_TIMES) || member->mtime_source == GARC_TIME_NONE) {
+    return 0;
+  }
+  if (seconds < 0 && fraction) {
+    // The fraction counts up from the second below. Counted down from the one
+    // above instead, the earliest time that fits does not overflow on the way.
+    seconds += 1;
+    fraction -= billion;
+  }
+  if (seconds > INT64_MAX / billion || seconds < INT64_MIN / billion) {
+    return 0;
+  }
+  seconds *= billion;
+  if (fraction > 0 ? seconds > INT64_MAX - fraction
+                   : seconds < INT64_MIN - fraction) {
+    return 0;
+  }
+  *out_ns = seconds + fraction;
+  return 1;
+}
+
+/**
+ * Date something this call made.
+ *
+ * Being refused is passed over: some mounts let a user create a file and not
+ * date it, and the file is whole either way.
+ */
+static GARC_Result fs_set_time(const char * path, int64_t mtime_ns) {
+  const GCU_File_Result result = gcu_file_set_mtime(path, mtime_ns);
+  return result == GCU_FILE_ERR_ACCESS ? GARC_OK : garc_fs_from_file(result);
+}
+
+/** Remember a directory's time until nothing more is created inside it. */
+static GARC_Result fs_date_later(
+    FsExtract * state, const char * path, const GARC_Member * member) {
+  int64_t mtime_ns = 0;
+  if (!fs_member_time(member, state->flags, &mtime_ns)) {
+    return GARC_OK;
+  }
+  if (state->dated_count == state->dated_capacity) {
+    const size_t next = state->dated_capacity ? state->dated_capacity * 2u : 8u;
+    FsDated * grown = (FsDated *)gcu_allocator_realloc(
+        NULL, state->dated, next * sizeof(*grown));
+    if (!grown) {
+      return GARC_ERR_OOM;
+    }
+    state->dated = grown;
+    state->dated_capacity = next;
+  }
+  char * copy = fs_dup(path);
+  if (!copy) {
+    return GARC_ERR_OOM;
+  }
+  state->dated[state->dated_count].path = copy;
+  state->dated[state->dated_count].mtime_ns = mtime_ns;
+  ++state->dated_count;
+  return GARC_OK;
+}
+
+/** Date the directories, all of them even when one fails, and forget them. */
+static GARC_Result fs_date_directories(FsExtract * state) {
+  GARC_Result result = GARC_OK;
+  for (size_t i = 0; i < state->dated_count; ++i) {
+    const GARC_Result one
+        = fs_set_time(state->dated[i].path, state->dated[i].mtime_ns);
+    if (result == GARC_OK) {
+      result = one;
+    }
+    fs_free(state->dated[i].path);
+  }
+  gcu_allocator_free(NULL, state->dated);
+  state->dated = NULL;
+  state->dated_count = 0;
+  state->dated_capacity = 0;
+  return result;
+}
+
 /** The block a sparse member's holes are found in, and the unit a hole is. */
 #define FS_HOLE_BLOCK 4096u
 
@@ -841,6 +938,9 @@ static GARC_Result fs_create_final(GARC_Archive * archive,
       if (result == GARC_OK) {
         result = fs_paths_add(&state->claimed, canon);
       }
+      if (result == GARC_OK) {
+        result = fs_date_later(state, canon, member);
+      }
       fs_free(dest);
       fs_free(canon);
       return result;
@@ -870,6 +970,12 @@ static GARC_Result fs_create_final(GARC_Archive * archive,
       }
 #endif
       return garc_fs_from_file(looked);
+    }
+    int64_t mtime_ns = 0;
+    if (fs_member_time(member, state->flags, &mtime_ns)) {
+      // The link's own time, which some filesystems have no way to set. The
+      // link is what was asked for, and it is there.
+      (void)gcu_file_set_mtime(dest, mtime_ns);
     }
     result = fs_paths_add(&state->claimed, dest);
     fs_free(dest);
@@ -920,6 +1026,11 @@ static GARC_Result fs_create_final(GARC_Archive * archive,
     }
   }
   result = fs_apply_mode(dest, member);
+  int64_t file_ns = 0;
+  if (result == GARC_OK && member->type != GARC_MEMBER_DIRECTORY
+      && fs_member_time(member, state->flags, &file_ns)) {
+    result = fs_set_time(dest, file_ns);
+  }
   if (result != GARC_OK) {
     if (member->type == GARC_MEMBER_DIRECTORY) {
       gcu_dir_remove(dest);
@@ -949,6 +1060,9 @@ static GARC_Result fs_create_final(GARC_Archive * archive,
   result = fs_paths_add(&state->claimed, canon);
   if (result == GARC_OK && member->type == GARC_MEMBER_DIRECTORY) {
     result = fs_paths_add(&state->made, canon);
+    if (result == GARC_OK) {
+      result = fs_date_later(state, canon, member);
+    }
   }
   if (result == GARC_OK && strcmp(dest, canon) != 0) {
     result = fs_paths_add(&state->claimed, dest);
@@ -1071,6 +1185,11 @@ GARC_Result garc_fs_extract(GARC_Archive * archive, const char * root,
       break;
     }
   }
+  // After a failure too: what was extracted stays, so it keeps its dates.
+  const GARC_Result dated = fs_date_directories(&state);
+  if (result == GARC_OK) {
+    result = dated;
+  }
   fs_paths_clear(&state.claimed);
   fs_paths_clear(&state.made);
   fs_free(state.root);
@@ -1085,6 +1204,7 @@ typedef struct FsEntry {
   GARC_Member_Type type;    ///< File, directory or symlink.
   uint32_t mode;            ///< The permission bits.
   uint64_t size;            ///< A file's size in bytes.
+  int64_t mtime_ns;         ///< When it was last modified.
   uint64_t device;          ///< The device the entry is on.
   uint64_t inode;           ///< Its inode, which with @ref device identifies it.
   uint64_t links;           ///< How many names the inode has.
@@ -1214,6 +1334,7 @@ static GARC_Result fs_pack_dir(const char * dir, const char * rel, FsList * list
     entry.full = full;
     entry.rel = child_rel;
     entry.size = info.size;
+    entry.mtime_ns = info.mtime_ns;
     if (info.type == GCU_FILE_TYPE_DIRECTORY) {
       entry.type = GARC_MEMBER_DIRECTORY;
       entry.size = 0;
@@ -1423,6 +1544,36 @@ static GARC_Result fs_file_runs(GCU_File_Handle * handle, uint64_t size,
   return GARC_OK;
 }
 
+/** Give a member a time from disk, asking for the fraction when there is one. */
+static void fs_put_time(GARC_Member * member, int64_t mtime_ns) {
+  int64_t seconds = mtime_ns / 1000000000;
+  int64_t fraction = mtime_ns % 1000000000;
+  if (fraction < 0) {
+    seconds -= 1;
+    fraction += 1000000000;
+  }
+  member->mtime_seconds = seconds;
+  member->mtime_nanoseconds = (uint32_t)fraction;
+  // A whole second needs no pax record, and asking for one would cost it.
+  member->mtime_source = fraction ? GARC_TIME_PAX_DECIMAL : GARC_TIME_UNIX;
+}
+
+/**
+ * Add a member, without its time's fraction if the format has no place for one.
+ *
+ * A tar that may not use pax records refuses the fraction before writing a
+ * byte. The other formats take what they can keep.
+ */
+static GARC_Result fs_add(GARC_Writer * writer, GARC_Member * member) {
+  GARC_Result result = garc_writer_add(writer, member);
+  if (result == GARC_ERR_UNSUPPORTED && member->mtime_nanoseconds) {
+    member->mtime_nanoseconds = 0;
+    member->mtime_source = GARC_TIME_UNIX;
+    result = garc_writer_add(writer, member);
+  }
+  return result;
+}
+
 /**
  * One regular file, streamed from a handle rather than read whole.
  *
@@ -1461,7 +1612,7 @@ static GARC_Result fs_emit_file(
     }
   }
   else if (result == GARC_OK) {
-    result = garc_writer_add(writer, member);
+    result = fs_add(writer, member);
     if (result == GARC_OK) {
       result = fs_copy_run(writer, &handle, 0, size);
     }
@@ -1471,7 +1622,8 @@ static GARC_Result fs_emit_file(
   return result;
 }
 
-static GARC_Result fs_emit(GARC_Writer * writer, const FsList * list) {
+static GARC_Result fs_emit(
+    GARC_Writer * writer, const FsList * list, uint32_t flags) {
   size_t i;
   for (i = 0; i < list->count; ++i) {
     const FsEntry * entry = &list->items[i];
@@ -1482,12 +1634,15 @@ static GARC_Result fs_emit(GARC_Writer * writer, const FsList * list) {
     member.name_length = strlen(entry->rel);
     member.mode = entry->mode;
     member.mode_valid = 1;
+    if ((flags & GARC_FS_NO_TIMES) == 0) {
+      fs_put_time(&member, entry->mtime_ns);
+    }
     if (entry->type == GARC_MEMBER_FILE && entry->first != i) {
       member.type = GARC_MEMBER_HARDLINK;
       member.link_target = list->items[entry->first].rel;
       member.link_target_length = strlen(member.link_target);
       member.size = 0;
-      result = garc_writer_add(writer, &member);
+      result = fs_add(writer, &member);
       if (result != GARC_OK) {
         return result;
       }
@@ -1498,7 +1653,7 @@ static GARC_Result fs_emit(GARC_Writer * writer, const FsList * list) {
       member.link_target = entry->link;
       member.link_target_length = strlen(entry->link);
       member.size = 0;
-      result = garc_writer_add(writer, &member);
+      result = fs_add(writer, &member);
       if (result != GARC_OK) {
         return result;
       }
@@ -1513,13 +1668,16 @@ static GARC_Result fs_emit(GARC_Writer * writer, const FsList * list) {
       if (again.type != GCU_FILE_TYPE_REGULAR) {
         return GARC_ERR_REFUSED;
       }
+      if ((flags & GARC_FS_NO_TIMES) == 0) {
+        fs_put_time(&member, again.mtime_ns); // of the content being stored
+      }
       result = fs_emit_file(writer, &member, entry->full, again.size);
       if (result != GARC_OK) {
         return result;
       }
       continue;
     }
-    result = garc_writer_add(writer, &member);
+    result = fs_add(writer, &member);
     if (result != GARC_OK) {
       return result;
     }
@@ -1570,7 +1728,7 @@ GARC_Result garc_fs_pack(GARC_Writer * writer, const char * root,
     result = fs_mark_links(&list);
   }
   if (result == GARC_OK) {
-    result = fs_emit(writer, &list);
+    result = fs_emit(writer, &list, flags);
   }
   fs_list_clear(&list);
   return result;

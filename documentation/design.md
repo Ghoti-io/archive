@@ -59,6 +59,18 @@ Extraction to a directory, and creation from one, are `garc_fs_extract()` and
 reader and the writer still do not open a file. The layer has one job, done
 once, in one place: the canonical path stays inside the root.
 
+Both directions carry modification times, because a tree that comes back dated
+today has lost something every other archiver keeps. A pack asks for the
+fraction and settles for the whole second where the format has no place for
+one; a time the format cannot hold at all stops it, since the archive would
+otherwise say something false. An extract is the other way about: the file is
+whole whether or not its date can be set, so a filesystem that refuses one does
+not stop the walk. Directories are dated after the last member, as creating a
+file inside one moves its time, and the walk's failure does not skip that. A
+symbolic link's own time is set, never its target's. `GARC_FS_NO_TIMES` turns
+both off. Owners are not carried: applying them needs privileges, and storing
+them would put the packer's account in the archive without being asked.
+
 The same header opens files, because every caller was writing the same glue
 and getting the same two things wrong: `fseek` takes a `long`, which stops at
 2 GB on 64-bit Windows, and a zip or 7z writer needs a `patch` callback that

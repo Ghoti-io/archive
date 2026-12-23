@@ -940,6 +940,230 @@ TEST_F(ExtractRoot, PackAndExtractRoundTripMatchesBytesAndMasksModes) {
 }
 
 //-----------------------------------------------------------------------------
+// Modification times
+//-----------------------------------------------------------------------------
+
+namespace {
+
+/** 2001-02-03T04:05:06.1234567Z: as fine as NTFS and 7z keep. */
+constexpr int64_t kThen = 981173106123456700;
+constexpr int64_t kSecond = 1000000000;
+
+int64_t mtime_of(const std::string & path) {
+  GCU_File_Info info;
+  EXPECT_EQ(GCU_FILE_OK, gcu_file_stat_link(path.c_str(), &info)) << path;
+  return info.mtime_ns;
+}
+
+void set_mtime(const std::string & path, int64_t when) {
+  ASSERT_EQ(GCU_FILE_OK, gcu_file_set_mtime(path.c_str(), when)) << path;
+}
+
+/** Pack @p root and give back the archive's bytes. */
+GARC_Result pack_bytes(const std::string & root, GARC_Format format,
+    const GARC_Writer_Options * options, uint32_t flags,
+    std::vector<uint8_t> * out) {
+  GARC_Sink * sink = nullptr;
+  GARC_Writer * writer = nullptr;
+  EXPECT_EQ(GARC_OK, garc_sink_create_memory(&sink));
+  EXPECT_EQ(GARC_OK, garc_writer_create(sink, format, options, &writer));
+  GARC_Result result = garc_fs_pack(writer, root.c_str(), flags);
+  if (result == GARC_OK) {
+    result = garc_writer_finish(writer);
+  }
+  const void * data = nullptr;
+  size_t size = 0;
+  if (result == GARC_OK && garc_sink_data(sink, &data, &size) == GARC_OK) {
+    const uint8_t * bytes = static_cast<const uint8_t *>(data);
+    out->assign(bytes, bytes + size);
+  }
+  garc_writer_destroy(writer);
+  garc_sink_destroy(sink);
+  return result;
+}
+
+} // namespace
+
+TEST_F(ExtractRoot, PackAndExtractKeepModificationTimes) {
+  const std::string in = join_path(root, "in");
+  ASSERT_EQ(GCU_FILE_OK, gcu_dir_create(in.c_str()));
+  ASSERT_EQ(GCU_FILE_OK, gcu_dir_create(join_path(in, "d").c_str()));
+  write_file(join_path(in, "d/inner"), "one");
+  write_file(join_path(in, "whole"), "two");
+  set_mtime(join_path(in, "d/inner"), kThen);
+  set_mtime(join_path(in, "whole"), 1500000001 * kSecond);
+  set_mtime(join_path(in, "d"), kThen - 5 * kSecond);
+
+  GARC_Writer_Options ustar;
+  garc_writer_options_default(&ustar);
+  ustar.tar_variant = GARC_TAR_USTAR;
+  const struct {
+    const char * name;
+    GARC_Format format;
+    const GARC_Writer_Options * options;
+    int64_t unit; // what the format rounds down to
+  } kinds[] = {
+      {"tar", GARC_FORMAT_TAR, nullptr, 1},
+      {"ustar", GARC_FORMAT_TAR, &ustar, kSecond},
+      {"zip", GARC_FORMAT_ZIP, nullptr, kSecond},
+      {"7z", GARC_FORMAT_SEVENZ, nullptr, 100},
+      {"cpio", GARC_FORMAT_CPIO, nullptr, kSecond},
+  };
+  for (const auto & kind : kinds) {
+    SCOPED_TRACE(kind.name);
+    std::vector<uint8_t> bytes;
+    ASSERT_EQ(GARC_OK, pack_bytes(in, kind.format, kind.options, 0, &bytes));
+    const std::string out = join_path(root, kind.name);
+    ASSERT_EQ(GCU_FILE_OK, gcu_dir_create(out.c_str()));
+    Opened opened(bytes);
+    opened.open();
+    ASSERT_EQ(GARC_OK, garc_fs_extract(opened.archive, out.c_str(), 0));
+    const auto kept = [&](int64_t when) { return when - when % kind.unit; };
+    EXPECT_EQ(kept(kThen), mtime_of(join_path(out, "d/inner")));
+    EXPECT_EQ(1500000001 * kSecond, mtime_of(join_path(out, "whole")));
+    // Set after the file inside it was created, which would have moved it.
+    EXPECT_EQ(kept(kThen - 5 * kSecond), mtime_of(join_path(out, "d")));
+
+    // And left alone when asked: made just now, not in 2001.
+    const std::string plain = out + "-now";
+    ASSERT_EQ(GCU_FILE_OK, gcu_dir_create(plain.c_str()));
+    Opened again(bytes);
+    again.open();
+    ASSERT_EQ(GARC_OK,
+        garc_fs_extract(again.archive, plain.c_str(), GARC_FS_NO_TIMES));
+    for (const char * name : {"d", "d/inner", "whole"}) {
+      EXPECT_GT(mtime_of(join_path(plain, name)), 1700000000 * kSecond) << name;
+    }
+  }
+}
+
+TEST_F(ExtractRoot, PackWithoutTimesStoresNone) {
+  write_file(join_path(root, "f"), "x");
+  set_mtime(join_path(root, "f"), kThen);
+  std::vector<uint8_t> bytes;
+  ASSERT_EQ(GARC_OK,
+      pack_bytes(root, GARC_FORMAT_TAR, nullptr, GARC_FS_NO_TIMES, &bytes));
+  Opened opened(bytes);
+  opened.open();
+  const GARC_Member * member = nullptr;
+  ASSERT_EQ(GARC_OK, garc_next(opened.archive, &member));
+  EXPECT_EQ(0, member->mtime_seconds);
+  EXPECT_EQ(0u, member->mtime_nanoseconds);
+
+  ASSERT_EQ(GARC_OK,
+      pack_bytes(root, GARC_FORMAT_SEVENZ, nullptr, GARC_FS_NO_TIMES, &bytes));
+  Opened seven(bytes);
+  seven.open();
+  ASSERT_EQ(GARC_OK, garc_next(seven.archive, &member));
+  EXPECT_EQ(GARC_TIME_NONE, member->mtime_source);
+}
+
+TEST_F(ExtractRoot, ATimeTheFormatCannotHoldStopsThePackUnlessLeftOut) {
+  write_file(join_path(root, "f"), "x");
+  set_mtime(join_path(root, "f"), -kSecond / 2);
+  std::vector<uint8_t> bytes;
+  EXPECT_NE(GARC_OK, pack_bytes(root, GARC_FORMAT_CPIO, nullptr, 0, &bytes));
+  EXPECT_EQ(GARC_OK,
+      pack_bytes(root, GARC_FORMAT_CPIO, nullptr, GARC_FS_NO_TIMES, &bytes));
+
+  // A pax tar holds it, half a second before 1970.
+  ASSERT_EQ(GARC_OK, pack_bytes(root, GARC_FORMAT_TAR, nullptr, 0, &bytes));
+  const std::string out = join_path(root, "out");
+  ASSERT_EQ(GCU_FILE_OK, gcu_dir_create(out.c_str()));
+  Opened opened(bytes);
+  opened.open();
+  ASSERT_EQ(GARC_OK, garc_fs_extract(opened.archive, out.c_str(), 0));
+  EXPECT_EQ(-kSecond / 2, mtime_of(join_path(out, "f")));
+}
+
+TEST_F(ExtractRoot, DirectoriesAreDatedWhereverTheirMembersComeAndAfterAFailure) {
+  Opened opened(TarArchive()
+          .header(pax_header('x', pax_record("mtime", "1000000000").size()))
+          .data(pax_record("mtime", "1000000000"))
+          .header(file_header("first", 0, 0755, '5'))
+          .header(file_header("first/a", 1, 0644))
+          .data("a")
+          .header(file_header("late/b", 1, 0644))
+          .data("b")
+          .header(pax_header('x', pax_record("mtime", "1100000000.5").size()))
+          .data(pax_record("mtime", "1100000000.5"))
+          .header(file_header("late", 0, 0755, '5'))
+          .header(file_header("late/c", 1, 0644))
+          .data("c")
+          .header(file_header("../out", 1, 0644))
+          .data("d")
+          .marker()
+          .bytes());
+  opened.open();
+  EXPECT_EQ(GARC_ERR_REFUSED, garc_fs_extract(opened.archive, root.c_str(), 0));
+  EXPECT_EQ("c", read_file(join_path(root, "late/c")));
+  EXPECT_EQ(1000000000 * kSecond, mtime_of(join_path(root, "first")));
+  EXPECT_EQ(1100000000 * kSecond + kSecond / 2, mtime_of(join_path(root, "late")));
+}
+
+TEST_F(ExtractRoot, ATimeNoFilesystemCallCanCarryIsPassedOver) {
+  // The first and last seconds 64 bits of nanoseconds reach, and past them.
+  const struct {
+    const char * text;
+    bool held;
+    int64_t when;
+  } times[] = {
+      {"-9223372036.854775800", true, INT64_MIN + 8},
+      {"9223372036.854775800", true, INT64_MAX - 7},
+      {"-9223372037.5", false, 0},
+      {"9223372036.9", false, 0},
+      {"9223372037", false, 0},
+      {"-9223372036854775807", false, 0},
+  };
+  int n = 0;
+  for (const auto & time : times) {
+    SCOPED_TRACE(time.text);
+    const std::string name = "f" + std::to_string(n++);
+    const std::string record = pax_record("mtime", time.text);
+    Opened opened(TarArchive()
+            .header(pax_header('x', record.size()))
+            .data(record)
+            .header(file_header(name, 1, 0644))
+            .data("x")
+            .marker()
+            .bytes());
+    opened.open();
+    ASSERT_EQ(GARC_OK, garc_fs_extract(opened.archive, root.c_str(), 0));
+    const int64_t got = mtime_of(join_path(root, name));
+    if (!time.held) {
+      EXPECT_GT(got, 1700000000 * kSecond); // dated when it was made
+    }
+    else if (time.when < 0) {
+      EXPECT_LT(got, 0); // the filesystem may hold no earlier than 1901
+    }
+    else {
+      EXPECT_GT(got, 2000000000 * kSecond);
+    }
+  }
+}
+
+#ifndef _WIN32
+TEST_F(ExtractRoot, ALinkIsDatedAndItsTargetIsNot) {
+  const std::string in = join_path(root, "in");
+  ASSERT_EQ(GCU_FILE_OK, gcu_dir_create(in.c_str()));
+  write_file(join_path(in, "file"), "x");
+  ASSERT_EQ(GCU_FILE_OK, gcu_file_symlink("file", join_path(in, "link").c_str()));
+  set_mtime(join_path(in, "file"), kThen);
+  set_mtime(join_path(in, "link"), kThen + 7 * kSecond);
+  std::vector<uint8_t> bytes;
+  ASSERT_EQ(GARC_OK, pack_bytes(in, GARC_FORMAT_TAR, nullptr, 0, &bytes));
+  const std::string out = join_path(root, "out");
+  ASSERT_EQ(GCU_FILE_OK, gcu_dir_create(out.c_str()));
+  Opened opened(bytes);
+  opened.open();
+  ASSERT_EQ(GARC_OK,
+      garc_fs_extract(opened.archive, out.c_str(), GARC_FS_ALLOW_LINKS));
+  EXPECT_EQ(kThen, mtime_of(join_path(out, "file")));
+  EXPECT_EQ(kThen + 7 * kSecond, mtime_of(join_path(out, "link")));
+}
+#endif
+
+//-----------------------------------------------------------------------------
 // 7z goes through the same layer
 //-----------------------------------------------------------------------------
 
