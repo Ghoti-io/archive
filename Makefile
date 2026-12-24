@@ -912,24 +912,35 @@ else
 	@printf "check-symbols: skipped (Linux only)\n"
 endif
 
+# The programs are a target beside the gates, not the recipe of `test`: make does not run the recipe of a target one of
+# whose prerequisites failed, with -k either, so one failing gate used to leave every test program unrun. With `make -k
+# test` the programs now run whatever a gate does, and `test` fails if either does. .WAIT keeps them after the gates under
+# -j; a make older than 4.4 takes it for the empty target it is here.
+.PHONY: run-tests .WAIT
+.WAIT:
+
 test: ## Make and run the unit tests
-test: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES)
-# `|| exit 1` is what makes this a gate at all. Without it the loop ran every
+test: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES) .WAIT run-tests
+
+run-tests: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES)
+# Collecting the failures is what makes this a gate at all. Without it the loop ran every
 # binary and discarded every exit status, so `make test` returned 0 whatever
 # happened - a failing assertion, a segfault, a sanitizer abort. The failure
 # was visible only as "[  FAILED  ]" text in the log, which meant anything
 # scoring this target had to read the log, and a crash prints no such line at
 # all. Measured in the siblings this loop was copied from: a deliberate
 # EXPECT_EQ(1, 2) gave exit 0, and so did a null dereference.
-	@for test_exe in $(TEST_EXECUTABLES); do \
+	@failed=""; \
+	for test_exe in $(TEST_EXECUTABLES); do \
 		test_name=$$(basename $$test_exe $(EXE_EXTENSION)); \
 		printf "\033[0;30;43m\n"; \
 		printf "############################\n"; \
 		printf "### Running %s tests ###\n" "$$test_name"; \
 		printf "############################"; \
 		printf "\033[0m\n\n"; \
-		LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$test_exe --gtest_brief=1 || exit 1; \
-	done
+		LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$test_exe --gtest_brief=1 || failed="$$failed $$test_name"; \
+	done; \
+	if [ -n "$$failed" ]; then printf '\n### Failing suites:%s ###\n' "$$failed" >&2; exit 1; fi
 
 test-quiet: ## Run tests with minimal output (one line per test suite)
 test-quiet: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES)
